@@ -1,0 +1,17 @@
+{
+  "name": "Cartas Pokémon: compraventa",
+  "short_name": "Cartas",
+  "description": "Registro de compra y venta de cartas con valor de mercado, lotes y rentabilidad.",
+  "lang": "es",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#14171d",
+  "theme_color": "#20346e",
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}
