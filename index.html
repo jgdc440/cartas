@@ -460,7 +460,12 @@ function vResumen(){
       h("div",{class:"row"},
         h("button",{class:"btn sec",onclick:exportCSV},"Exportar CSV"),
         h("button",{class:"btn sec",onclick:exportJSON},"Copia de seguridad (JSON)"),
-        h("button",{class:"btn sec",onclick:()=>{const i=h("input",{type:"file",accept:".json",onchange:()=>importJSON(i.files[0])});i.click();}},"Importar copia")),
+        h("label",{class:"btn sec",style:"position:relative;margin:0;text-align:center;overflow:hidden"},"Importar copia",
+          h("input",{type:"file",style:"position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer",onchange:e=>importJSON(e.target.files[0])})),
+        h("button",{class:"btn sec",onclick:async()=>{ try{ await navigator.clipboard.writeText(JSON.stringify({cards:state.cards,lot:state.lot})); notice={t:"Copia en el portapapeles. Pégala en el campo de importación del otro dispositivo."}; }catch(e){ notice={err:true,t:"No se pudo copiar. Usa la copia de seguridad en archivo."}; } render(); }},"Copiar datos al portapapeles")),
+      h("label",{style:"margin-top:12px"},"Importar pegando el contenido de una copia",
+        (()=>{ const ta=h("textarea",{rows:3,placeholder:"Pega aquí el texto de la copia (JSON)"}); ta.id="pegarCopia"; return ta; })()),
+      h("button",{class:"btn sec",onclick:()=>{ importJSON(null, document.getElementById("pegarCopia").value); }},"Importar texto pegado"),
       h("p",{class:"mut"},"Los datos se guardan solo en este navegador. Haz copias de seguridad con regularidad, sobre todo antes de borrar los datos del navegador."),
       h("label",null,"Clave de la API de Pokémon TCG (opcional, aumenta el límite de consultas)",
         h("input",{type:"text",value:state.apiKey||"",onchange:e=>{state.apiKey=e.target.value.trim();save();}})),
@@ -712,10 +717,10 @@ function exportCSV(){
   }
   descarga("cartas-pokemon-"+today()+".csv","\ufeff"+lines.join("\n"),"text/csv;charset=utf-8");
 }
-async function importJSON(file){
-  if(!file) return;
+async function importJSON(file, texto){
+  if(!file && texto==null) return;
   try{
-    const s = JSON.parse(await file.text());
+    const s = JSON.parse(texto!=null ? texto : await file.text());
     if(!s || !Array.isArray(s.cards)) throw new Error("formato no válido");
     state = {...state, cards:s.cards, lot:s.lot||state.lot}; save();
     notice = {t:"Copia importada: "+state.cards.length+" registros."};
