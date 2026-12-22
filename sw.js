@@ -1,4 +1,4 @@
-const VERSION = "cartas-v3";
+const VERSION = "cartas-v4";
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/maskable-512.png", "./icons/apple-touch-icon.png"];
 
 self.addEventListener("install", e => {
@@ -11,7 +11,7 @@ self.addEventListener("fetch", e => {
   const req = e.request, url = new URL(req.url);
   if(req.method !== "GET" || url.origin !== location.origin) return; // las APIs externas van siempre a la red
   if(req.mode === "navigate"){
-    e.respondWith(fetch(req).then(r => { const copy = r.clone(); caches.open(VERSION).then(c => c.put("./index.html", copy)); return r; })
+    e.respondWith(fetch(req, {cache: "no-store"}).then(r => { const copy = r.clone(); caches.open(VERSION).then(c => c.put("./index.html", copy)); return r; })
       .catch(() => caches.match("./index.html")));
     return;
   }

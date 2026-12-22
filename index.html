@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Cartas">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <style>
@@ -62,11 +62,34 @@ main{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px
 }
 td input[type=number]{padding:6px}
 td select{margin-top:4px;font-size:13px}
+
+/* Cabecera y navegación */
+header{background:linear-gradient(135deg,#17265a,#2f5fd0);color:#fff;border-bottom:0;box-shadow:0 2px 14px rgba(0,0,0,.28);flex-wrap:wrap;align-items:center}
+.brand{display:flex;align-items:center;gap:10px;order:1}
+.brand img{border-radius:10px;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+h1{font-size:17px;margin:0;line-height:1.15;letter-spacing:.2px}
+.brand small{display:block;opacity:.75;font-size:12px}
+.hstat{order:2;text-align:right;font-size:12px;line-height:1.25;opacity:.95;margin-left:auto}
+.hstat b{display:block;font-size:16px}
+nav{order:3}
+nav button{display:inline-flex;align-items:center;gap:6px;color:rgba(255,255,255,.78)}
+nav button.on{background:rgba(255,255,255,.2);color:#fff}
+nav .ic svg{width:18px;height:18px;display:block;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+@media (max-width:700px){
+  header{flex-wrap:nowrap}
+  nav{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--card);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom,0px));justify-content:space-around;gap:0;flex-wrap:nowrap}
+  nav button{flex:1 1 0;min-width:0;flex-direction:column;gap:3px;padding:6px 2px;font-size:11px;border-radius:10px;color:var(--mut)}
+  nav button.on{background:none;color:var(--pri)}
+  nav button.on .ic{background:rgba(47,95,208,.16)}
+  nav .ic{padding:3px 14px;border-radius:12px;line-height:0}
+  nav .ic svg{width:22px;height:22px}
+}
 </style>
 </head>
 <body>
 <header>
-  <h1>Cartas Pokémon: compraventa</h1>
+  <div class="brand"><img src="icons/icon-192.png" alt="" width="38" height="38"><div><h1>Cartas Pokémon</h1><small>Compraventa</small></div></div>
+  <div id="hstat" class="hstat"></div>
   <nav id="nav"></nav>
 </header>
 <main id="main"></main>
@@ -474,6 +497,7 @@ function vResumen(){
       h("label",{style:"margin-top:12px"},"Importar pegando el contenido de una copia",
         (()=>{ const ta=h("textarea",{rows:3,placeholder:"Pega aquí el texto de la copia (JSON)"}); ta.id="pegarCopia"; return ta; })()),
       h("button",{class:"btn sec",onclick:()=>{ importJSON(null, document.getElementById("pegarCopia").value); }},"Importar texto pegado"),
+      h("p",{class:"mut"},"Versión de la app: "+APP_VERSION),
       h("p",{class:"mut"},"Los datos se guardan solo en este navegador. Haz copias de seguridad con regularidad, sobre todo antes de borrar los datos del navegador."),
       h("label",null,"Clave de la API de Pokémon TCG (opcional, aumenta el límite de consultas)",
         h("input",{type:"text",value:state.apiKey||"",onchange:e=>{state.apiKey=e.target.value.trim();save();}})),
@@ -738,8 +762,22 @@ async function importJSON(file, texto){
 
 /* ---------- Render ---------- */
 const TABS = [["buscar","Buscar"],["inventario","Inventario"],["lote","Lote"],["vendidas","Vendidas"],["resumen","Resumen"]];
+const ICONS = {
+  buscar:'<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+  inventario:'<svg viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>',
+  lote:'<svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg>',
+  vendidas:'<svg viewBox="0 0 24 24"><path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.5" cy="7.5" r="1.2"/></svg>',
+  resumen:'<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>'
+};
+const APP_VERSION = "4";
 function render(){
-  document.getElementById("nav").replaceChildren(...TABS.map(([k,t])=>h("button",{class:tab===k?"on":"",onclick:()=>{tab=k;notice=null;render();}},t)));
+  document.getElementById("nav").replaceChildren(...TABS.map(([k,t])=>{
+    const b = h("button",{class:tab===k?"on":"",onclick:()=>{tab=k;notice=null;render();}});
+    const i = h("span",{class:"ic"}); i.innerHTML = ICONS[k];
+    b.append(i,h("span",null,t)); return b;
+  }));
+  const en = state.cards.filter(c=>c.status==="stock");
+  document.getElementById("hstat").replaceChildren(h("span",null,en.length+" en stock"),h("b",null,fmt(en.reduce((a,c)=>a+(c.marketNow??c.buyPrice),0))));
   const view = tab==="buscar"?vBuscar():tab==="inventario"?vInventario():tab==="lote"?vLote():tab==="vendidas"?vVendidas():vResumen();
   document.getElementById("main").replaceChildren(...[notice?h("div",{class:"msg"+(notice.err?" err":"")},notice.t):null,...view].filter(Boolean));
 }
