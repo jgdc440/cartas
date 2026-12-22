@@ -160,7 +160,7 @@ async function apiGet(path){
   throw ultimo || new Error("error desconocido");
 }
 async function api(q, pageSize=24){
-  return (await apiGet("cards?pageSize="+pageSize+"&q="+encodeURIComponent(q))).data || [];
+  return (await apiGet("cards?pageSize="+pageSize+"&select=id,name,number,rarity,set,images,cardmarket,tcgplayer&q="+encodeURIComponent(q))).data || [];
 }
 
 /* Lista de sets en caché (30 días) para traducir el código impreso al identificador de la API */
@@ -268,22 +268,25 @@ async function actualizarPrecios(){
   const ids = [...new Set(state.cards.filter(c=>c.status==="stock" && c.apiId).map(c=>c.apiId))];
   if(!ids.length){ notice = {t:"No hay cartas en inventario con identificador de la API."}; render(); return; }
   busy = true; notice = null; render();
-  let ok = 0;
-  try{
-    for(let i=0;i<ids.length;i+=20){
-      const lote = ids.slice(i,i+20);
-      const data = await api(lote.map(id=>`id:"${id}"`).join(" OR "), 20);
-      for(const d of data){
-        const m = marketOf(d);
-        for(const c of state.cards){
-          if(c.apiId===d.id && c.status==="stock" && m.eur!=null){ c.marketNow = m.eur; c.marketUpdated = today(); ok++; }
+  let ok = 0, fallos = 0, ultimo = "";
+  const cola = [...ids];
+  const trabajador = async () => {
+    while(cola.length){
+      const id = cola.shift();
+      try{
+        const j = await apiGet("cards/"+encodeURIComponent(id)+"?select=id,cardmarket");
+        const m = marketOf(j.data||{});
+        if(m.eur!=null){
+          for(const c of state.cards){ if(c.apiId===id && c.status==="stock"){ c.marketNow = m.eur; c.marketUpdated = today(); ok++; } }
         }
-      }
+      }catch(e){ fallos++; ultimo = e.message; }
     }
-    save(); notice = {t:"Precios actualizados en "+ok+" carta(s)."};
-  }catch(e){
-    notice = {err:true, t:"No se pudo actualizar ("+e.message+")."};
-  }
+  };
+  await Promise.all([trabajador(), trabajador(), trabajador()]);
+  save();
+  notice = fallos
+    ? {err: ok===0, t:"Precios actualizados en "+ok+" carta(s); "+fallos+" sin respuesta ("+ultimo+"). Pulsa de nuevo para reintentar."}
+    : {t:"Precios actualizados en "+ok+" carta(s)."};
   busy = false; render();
 }
 
@@ -769,7 +772,7 @@ const ICONS = {
   vendidas:'<svg viewBox="0 0 24 24"><path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.5" cy="7.5" r="1.2"/></svg>',
   resumen:'<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>'
 };
-const APP_VERSION = "4";
+const APP_VERSION = "5";
 function render(){
   document.getElementById("nav").replaceChildren(...TABS.map(([k,t])=>{
     const b = h("button",{class:tab===k?"on":"",onclick:()=>{tab=k;notice=null;render();}});
