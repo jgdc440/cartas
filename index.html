@@ -156,7 +156,7 @@ async function apiGet(path){
       if(e.fatal) throw e;
       ultimo = e.name==="AbortError" ? new Error("tiempo agotado") : (e instanceof TypeError ? new Error("sin conexión o bloqueada por el navegador") : e);
     } finally { clearTimeout(t); }
-    await sleep(600*(intento+1));
+    if(intento<2) await sleep(600*(intento+1));
   }
   throw ultimo || new Error("error desconocido");
 }
@@ -179,7 +179,12 @@ async function getSets(){
 function matchSets(sets, text, total){
   const t = norm(text);
   let c = sets.filter(s=>norm(s.code)===t || norm(s.id)===t);
-  if(!c.length){ const words = t.split(/\s+/); c = sets.filter(s=>words.every(w=>norm(s.name).includes(w))); }
+  if(!c.length){
+    const words = t.split(/\s+/).filter(Boolean);
+    if(words.length && words.every(w=>w.length>=3)){
+      c = sets.filter(s=>{ const nw = norm(s.name).split(/[^a-z0-9]+/); return words.every(w=>nw.some(x=>x.startsWith(w))); });
+    }
+  }
   if(c.length>1 && total){ const f = c.filter(s=>s.pt===total); if(f.length) c = f; }
   return c.map(s=>s.id);
 }
@@ -192,43 +197,53 @@ let pendingLang = "Español";
 function parseCode(text){
   const t = clean(text);
   const toks = t.split(/[\s,;-]+/).filter(Boolean);
-  let lang = null, number = null, total = null;
-  const rest = [];
+  let lang = null, number = null, numberRaw = null, total = null;
+  let rest = [];
   for(const raw of toks){
     const tok = raw.replace(/^#/,"");
     let m;
     if(!tok) continue;
-    if((m = tok.match(/^([a-z]*\d+[a-z]*)\/(\d+)$/i))){ number = stripZeros(m[1]); total = parseInt(m[2],10); }
+    if((m = tok.match(/^([a-z]*\d+[a-z]*)\/(\d+)$/i))){ numberRaw = m[1]; number = stripZeros(m[1]); total = parseInt(m[2],10); }
     else if(LANG_CODES[tok.toUpperCase()] && lang==null && toks.length>1){ lang = LANG_CODES[tok.toUpperCase()]; }
     else rest.push(tok);
   }
-  if(number==null && rest.length>=2){
-    const last = rest[rest.length-1], prev = rest[rest.length-2];
-    if(/^\d+$/.test(last) && /^\d+$/.test(prev) && rest.length>=3){ total = parseInt(last,10); number = stripZeros(prev); rest.length -= 2; }
-    else if(/^[a-z]*\d+[a-z]*$/i.test(last)){ number = stripZeros(last); rest.pop(); }
+  if(number==null){
+    const idx = rest.map((x,i)=>/^\d+[a-z]?$/i.test(x)?i:-1).filter(i=>i>=0);
+    if(idx.length>=2 && idx[1]===idx[0]+1){ numberRaw = rest[idx[0]]; number = stripZeros(numberRaw); total = parseInt(rest[idx[1]],10); rest = rest.filter((_,i)=>i!==idx[0] && i!==idx[1]); }
+    else if(idx.length>=1){ numberRaw = rest[idx[0]]; number = stripZeros(numberRaw); rest = rest.filter((_,i)=>i!==idx[0]); }
+    else if(rest.length>=2 && /^[a-z]+\d+[a-z]*$/i.test(rest[rest.length-1])){ numberRaw = rest.pop(); number = stripZeros(numberRaw); }
   }
-  return {setText: number!=null && rest.length ? rest.join(" ") : null, name: rest.join(" "), number, total, lang};
+  return {rest, number, numberRaw, total, lang};
 }
 
 async function buildPlan(p){
   const plan = [];
-  if(p.number!=null && p.setText){
-    const sets = await getSets();
-    const ids = matchSets(sets, p.setText, p.total);
-    if(ids.length){
-      plan.push(ids.length===1 ? `set.id:${ids[0]} number:${p.number}` : `(${ids.map(i=>"set.id:"+i).join(" OR ")}) number:${p.number}`);
-    } else if(!sets.length && !/\s/.test(p.setText)){
-      plan.push(`set.ptcgoCode:${p.setText} number:${p.number}`);
-      plan.push(`set.id:${p.setText} number:${p.number}`);
+  const sets = await getSets();
+  let setIds = [], nameToks = [...p.rest];
+  if(p.number!=null && p.rest.length && sets.length){
+    for(let n=Math.min(3,p.rest.length); n>=1 && !setIds.length; n--){
+      for(let i=0; i+n<=p.rest.length && !setIds.length; i++){
+        const ids = matchSets(sets, p.rest.slice(i,i+n).join(" "), p.total);
+        if(ids.length){ setIds = ids; nameToks = [...p.rest.slice(0,i), ...p.rest.slice(i+n)]; }
+      }
     }
-    const nm = `name:"${p.setText}*" number:${p.number}`;
-    if(p.total) plan.push(nm+` set.printedTotal:${p.total}`);
-    plan.push(nm);
-  } else if(p.number!=null && !p.name){
+  }
+  const nm = nameToks.join(" ");
+  const nums = [...new Set([p.number, p.numberRaw].filter(Boolean))];
+  const setQ = setIds.length===1 ? "set.id:"+setIds[0] : "("+setIds.map(i=>"set.id:"+i).join(" OR ")+")";
+  if(p.number!=null && setIds.length){
+    for(const n of nums) plan.push(setQ+" number:"+n);
+    if(nm) plan.push(setQ+` name:"${nm}*"`);
+  } else if(p.number!=null && p.rest.length===1 && !sets.length){
+    const c = p.rest[0];
+    for(const n of nums){ plan.push(`set.ptcgoCode:${c} number:${n}`); plan.push(`set.id:${c} number:${n}`); }
+  } else if(p.number!=null && nm){
+    if(p.total) plan.push(`name:"${nm}*" number:${p.number} set.printedTotal:${p.total}`);
+    plan.push(`name:"${nm}*" number:${p.number}`);
+  } else if(p.number!=null){
     plan.push(`number:${p.number}`+(p.total?` set.printedTotal:${p.total}`:""));
-  } else if(p.name){
-    plan.push(`name:"${p.name}*"`);
-    if(p.name.includes(" ")) plan.push(p.name.split(" ").filter(w=>w.length>1).map(w=>`name:${w}*`).join(" "));
+  } else if(nm){
+    plan.push(`name:"${nm}*"`);
   }
   return [...new Set(plan)];
 }
@@ -265,7 +280,9 @@ async function buscar(text){
     results = r.cards;
     if(!results.length) notice = {t:"Sin resultados. Consultas probadas: "+(r.probadas.join("  |  ")||"ninguna")+". Revisa el código o prueba con el nombre."};
   }catch(e){
-    notice = {err:true, t:"No se pudo consultar los precios ("+e.message+"). Revisa la conexión; también puedes añadir la carta a mano."};
+    notice = {err:true, t: /respondió 5/.test(e.message)
+      ? "El servicio de precios (pokemontcg.io) está fallando por su lado ("+e.message+"). No es tu conexión ni el número de consultas. Reintenta en unos minutos o añade la carta a mano."
+      : "No se pudo consultar los precios ("+e.message+"). Revisa la conexión; también puedes añadir la carta a mano."};
   }
   busy = false; render();
 }
@@ -592,7 +609,7 @@ async function resolver(d){
     d.card = r.cards[0] || null;
     if(!d.card) d.status = "err";
     else {
-      const seguro = (r.parsed.number!=null && r.parsed.setText) || r.cards.length===1;
+      const seguro = (r.parsed.number!=null && r.parsed.rest.length) || r.cards.length===1;
       const w = norm(d.name||"").split(" ")[0];
       d.status = (seguro && (!w || norm(d.card.name).includes(w))) ? "ok" : "rev";
     }
@@ -798,7 +815,7 @@ const ICONS = {
   vendidas:'<svg viewBox="0 0 24 24"><path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.5" cy="7.5" r="1.2"/></svg>',
   resumen:'<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>'
 };
-const APP_VERSION = "6";
+const APP_VERSION = "7";
 function render(){
   document.getElementById("nav").replaceChildren(...TABS.map(([k,t])=>{
     const b = h("button",{class:tab===k?"on":"",onclick:()=>{tab=k;notice=null;render();}});
