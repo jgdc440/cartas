@@ -99,7 +99,7 @@ nav .ic svg{width:18px;height:18px;display:block;fill:none;stroke:currentColor;s
 <script>
 "use strict";
 const LS_KEY = "cartasPokemonV1";
-const LANGS = ["Español","Inglés","Japonés","Coreano","Chino","Alemán","Francés","Italiano","Portugués","Otro"];
+const LANGS = ["Español","Inglés","Japonés","Coreano","Chino simplificado","Chino tradicional","Chino","Alemán","Francés","Italiano","Portugués","Otro"];
 const CONDS = ["Mint (M)","Near Mint (NM)","Excellent (EX)","Good (GD)","Light Played (LP)","Played (PL)","Poor (PO)"];
 const EDITIONS = ["Estándar","1ª edición","Unlimited","Holo","Reverse holo","Promo","Otra"];
 
@@ -191,11 +191,19 @@ function matchSets(sets, text, total){
 
 const clean = s => String(s).replace(/[^\p{L}\p{N}\s\/#.\-]/gu," ").replace(/\s+/g," ").trim();
 const stripZeros = n => /^\d+$/.test(n) ? String(parseInt(n,10)) : n;
-const LANG_CODES = {ES:"Español",SP:"Español",EN:"Inglés",ING:"Inglés",JA:"Japonés",JP:"Japonés",JAP:"Japonés",KO:"Coreano",KR:"Coreano",ZH:"Chino",CH:"Chino",CN:"Chino",DE:"Alemán",FR:"Francés",IT:"Italiano",PT:"Portugués"};
+const LANG_CODES = {ES:"Español",SP:"Español",EN:"Inglés",ING:"Inglés",JA:"Japonés",JP:"Japonés",JAP:"Japonés",KO:"Coreano",KR:"Coreano",ZH:"Chino",CH:"Chino",CHINO:"Chino",CN:"Chino simplificado",CHS:"Chino simplificado",TW:"Chino tradicional",HK:"Chino tradicional",CHT:"Chino tradicional",DE:"Alemán",FR:"Francés",IT:"Italiano",PT:"Portugués"};
 let pendingLang = "Español";
 
+function aliasText(t){
+  return t
+    .replace(/\bzh[-_ ]?(?:cn|hans)\b|\bchino\s+simplificado\b|\bsimplified\b/gi," CN ")
+    .replace(/\bzh[-_ ]?(?:tw|hk|hant)\b|\bchino\s+tradicional\b|\btraditional\b/gi," TW ")
+    .replace(/\b30\s*(?:th|º|a|\.º)?\s*(?:aniversario|anniversary|celebration|celebraci[oó]n)\b/gi," 30th celebration ")
+    .replace(/\b(?:aniversario|anniversary)\b/gi," 30th celebration ")
+    .replace(/\s+/g," ").trim();
+}
 function parseCode(text){
-  const t = clean(text);
+  const t = aliasText(clean(text));
   const toks = t.split(/[\s,;-]+/).filter(Boolean);
   let lang = null, number = null, numberRaw = null, total = null;
   let rest = [];
@@ -220,7 +228,7 @@ async function buildPlan(p){
   const plan = [];
   const sets = await getSets();
   let setIds = [], nameToks = [...p.rest];
-  if(p.number!=null && p.rest.length && sets.length){
+  if(p.rest.length && sets.length && (p.number!=null || p.rest.length>=2)){
     for(let n=Math.min(3,p.rest.length); n>=1 && !setIds.length; n--){
       for(let i=0; i+n<=p.rest.length && !setIds.length; i++){
         const ids = matchSets(sets, p.rest.slice(i,i+n).join(" "), p.total);
@@ -234,6 +242,8 @@ async function buildPlan(p){
   if(p.number!=null && setIds.length){
     for(const n of nums) plan.push(setQ+" number:"+n);
     if(nm) plan.push(setQ+` name:"${nm}*"`);
+  } else if(setIds.length){
+    plan.push(nm ? setQ+` name:"${nm}*"` : setQ);
   } else if(p.number!=null && p.rest.length===1 && !sets.length){
     const c = p.rest[0];
     for(const n of nums){ plan.push(`set.ptcgoCode:${c} number:${n}`); plan.push(`set.id:${c} number:${n}`); }
@@ -248,28 +258,174 @@ async function buildPlan(p){
   return [...new Set(plan)];
 }
 
+const numCT = c => c.number + (c.set && c.set.printedTotal ? "/"+c.set.printedTotal : "");
+const numOrden = c => { const n = parseInt(c.number,10); return isNaN(n) ? 1e9 : n; };
+
 async function consultar(text){
   const p = parseCode(text);
-  const plan = await buildPlan(p);
+  const chino = /^Chino/.test(p.lang||"");
   const probadas = [];
   let ultimo = null, alguna = false;
-  for(const q of plan){
-    probadas.push(q);
-    try{
-      const soloNombre = /^name:/.test(q) && !/number:/.test(q);
-      const r = await api(q, soloNombre?40:24, soloNombre?"-set.releaseDate":"");
-      alguna = true;
-      if(r.length){
-        if(p.number!=null){
-          const sc = c => (c.number===p.number ? (p.total && c.set.printedTotal===p.total ? 0 : 1) : 2);
-          r.sort((a,b)=>sc(a)-sc(b));
+  if(!chino){
+    const plan = await buildPlan(p);
+    for(const q of plan){
+      probadas.push(q);
+      try{
+        const soloNombre = /^name:/.test(q) && !/number:/.test(q);
+        const soloSet = /^\(?set\.id:[^\s)]+\)?$/.test(q) || /^\(set\.id:.*\)$/.test(q) && !/number:|name:/.test(q);
+        const r = await api(q, soloSet?250:(soloNombre?40:24), soloNombre?"-set.releaseDate":"");
+        alguna = true;
+        if(r.length){
+          if(p.number!=null){
+            const sc = c => (c.number===p.number ? (p.total && c.set.printedTotal===p.total ? 0 : 1) : 2);
+            r.sort((a,b)=>sc(a)-sc(b));
+          } else if(soloSet){ r.sort((a,b)=>numOrden(a)-numOrden(b)); }
+          return {cards:r, parsed:p, probadas, fuente:"pokemontcg.io"};
         }
-        return {cards:r, parsed:p, probadas};
-      }
+      }catch(e){ ultimo = e; }
+    }
+  }
+  /* Respaldo: TCGdex (ediciones chinas, otros idiomas y colecciones que la primera base aún no tiene) */
+  const langs = TD_LANGS[p.lang] || (p.lang==="Español" ? ["es","en"] : ["en"]);
+  const acum = [];
+  for(const lg of langs){
+    try{
+      const r = await consultarTD(p, lg, probadas);
+      alguna = true;
+      acum.push(...r);
+      if(acum.length && !chino) break;
     }catch(e){ ultimo = e; }
   }
+  if(acum.length) return {cards:acum, parsed:p, probadas, fuente:"TCGdex", chino};
   if(!alguna && ultimo) throw ultimo;
-  return {cards:[], parsed:p, probadas};
+  return {cards:[], parsed:p, probadas, chino};
+}
+
+/* ---------- Respaldo: TCGdex ---------- */
+const TD_LANGS = {"Español":["es","en"],"Inglés":["en"],"Japonés":["ja"],"Chino":["zh-cn","zh-tw"],"Chino simplificado":["zh-cn"],"Chino tradicional":["zh-tw"],"Alemán":["de"],"Francés":["fr"],"Italiano":["it"]};
+const TD_ETIQ = {"zh-cn":"Chino simplificado","zh-tw":"Chino tradicional"};
+
+async function tdGet(lang, path){
+  let ultimo;
+  for(let i=0; i<2; i++){
+    const ctl = new AbortController(); const t = setTimeout(()=>ctl.abort(), 20000);
+    try{
+      const r = await fetch("https://api.tcgdex.net/v2/"+lang+"/"+path, {signal: ctl.signal});
+      if(r.status===404) return null;
+      if(r.ok) return await r.json();
+      ultimo = new Error("TCGdex respondió "+r.status);
+      if(r.status<500 && r.status!==429) throw Object.assign(ultimo, {fatal:true});
+    }catch(e){
+      if(e.fatal) throw e;
+      ultimo = e.name==="AbortError" ? new Error("TCGdex: tiempo agotado") : (e instanceof TypeError ? new Error("TCGdex: sin conexión o bloqueada por el navegador") : e);
+    } finally { clearTimeout(t); }
+    if(i<1) await sleep(700);
+  }
+  throw ultimo || new Error("TCGdex: error desconocido");
+}
+
+async function tdSets(lang){
+  state.tdSets = state.tdSets || {};
+  const c = state.tdSets[lang];
+  if(c && c.data && c.data.length && Date.now()-c.t < 30*864e5) return c.data;
+  try{
+    const j = await tdGet(lang, "sets");
+    const data = (Array.isArray(j)?j:[]).map(x=>({id:x.id, name:x.name||"", total:x.cardCount ? (x.cardCount.official||x.cardCount.total||null) : null}));
+    if(data.length){ state.tdSets[lang] = {t:Date.now(), data}; save(); }
+    return data;
+  }catch(e){ return (c && c.data) || []; }
+}
+
+const alnum = s => norm(s).replace(/[^a-z0-9\u3400-\u9fff]/g,"");
+function matchTdSets(sets, text, total){
+  const t = alnum(text);
+  if(!t) return [];
+  let c = sets.filter(s=>alnum(s.id)===t);
+  if(!c.length && t.length>=3) c = sets.filter(s=>alnum(s.id).includes(t));
+  if(!c.length){
+    if(/[^\x00-\x7f]/.test(text)) c = sets.filter(s=>s.name.includes(text));
+    else {
+      const words = norm(text).split(/\s+/).filter(Boolean);
+      if(words.length && words.every(w=>w.length>=3)) c = sets.filter(s=>{ const nw = norm(s.name).split(/[^a-z0-9]+/); return words.every(w=>nw.some(x=>x.startsWith(w))); });
+    }
+  }
+  if(c.length>1 && total){ const f = c.filter(s=>s.total===total); if(f.length) c = f; }
+  return c.slice(0,4).map(x=>x.id);
+}
+
+function tdToCard(b, lang, setInfo){
+  const set = b.set || setInfo || {};
+  const cm = b.pricing && b.pricing.cardmarket;
+  const tp = b.pricing && b.pricing.tcgplayer;
+  let tcg = null;
+  if(tp){ for(const k in tp){ if(tp[k] && typeof tp[k]==="object" && tp[k].marketPrice!=null){ tcg = tcg||{}; tcg[k] = {market:tp[k].marketPrice}; } } }
+  const img = typeof b.image==="string" ? b.image : "";
+  const total = set.cardCount ? (set.cardCount.official||set.cardCount.total) : (set.total||"");
+  return {
+    id:"tcgdex:"+lang+":"+b.id, name:b.name||"", number:String(b.localId||""), rarity:b.rarity||"",
+    set:{id:set.id||"", name:set.name||"", printedTotal:total||""},
+    images: img ? {small:img+"/low.webp", large:img+"/high.webp"} : null,
+    cardmarket: cm ? {prices:{trendPrice:(cm.trend ?? cm["trend-holo"] ?? cm.avg ?? cm["avg-holo"] ?? null), lowPrice:(cm.low ?? cm["low-holo"] ?? null), averageSellPrice:(cm.avg ?? cm["avg-holo"] ?? null)}} : null,
+    tcgplayer: tcg ? {prices:tcg} : null,
+    _td:true, _lang:lang, _det: !!b.set, _etiq: TD_ETIQ[lang]||""
+  };
+}
+
+async function detalleTD(c){
+  if(!c._td || c._det) return c;
+  try{
+    const j = await tdGet(c._lang, "cards/"+encodeURIComponent(c.id.split(":").slice(2).join(":")));
+    if(j){ const n = tdToCard(j, c._lang, null); if(!n.images) delete n.images; if(!n.set.name) delete n.set; Object.assign(c, n); }
+  }catch(e){}
+  c._det = true;
+  return c;
+}
+
+async function consultarTD(p, lang, probadas){
+  const sets = await tdSets(lang);
+  let setIds = [], nameToks = [...p.rest];
+  if(p.rest.length && sets.length){
+    for(let n=Math.min(3,p.rest.length); n>=1 && !setIds.length; n--){
+      for(let i=0; i+n<=p.rest.length && !setIds.length; i++){
+        const ids = matchTdSets(sets, p.rest.slice(i,i+n).join(" "), p.total);
+        if(ids.length){ setIds = ids; nameToks = [...p.rest.slice(0,i), ...p.rest.slice(i+n)]; }
+      }
+    }
+  }
+  const nm = nameToks.join(" ");
+  const mismoNum = c => { if(p.number==null) return true; const l = String(c.localId||""); return stripZeros(l)===p.number || norm(l)===norm(p.numberRaw||""); };
+  let lista = [];
+  if(setIds.length){
+    for(const id of setIds){
+      probadas.push("tcgdex "+lang+" sets/"+id);
+      const j = await tdGet(lang, "sets/"+encodeURIComponent(id));
+      if(!j || !j.cards) continue;
+      const info = {id:j.id, name:j.name, cardCount:j.cardCount};
+      for(const b of j.cards) lista.push(tdToCard(b, lang, info));
+    }
+    if(p.number!=null) lista = lista.filter(c=>mismoNum({localId:c.number}));
+    if(nm && lista.length>1){
+      const w = norm(nm); const f = lista.filter(c=>norm(c.name).includes(w));
+      if(f.length) lista = f;
+    }
+  } else if(nm){
+    probadas.push("tcgdex "+lang+" cards?name="+nm);
+    const j = await tdGet(lang, "cards?name="+encodeURIComponent(nm));
+    for(const b of (Array.isArray(j)?j:[])) lista.push(tdToCard(b, lang, null));
+    if(p.number!=null) lista = lista.filter(c=>mismoNum({localId:c.number}));
+  }
+  lista = lista.slice(0,250);
+  const pend = lista.filter(c=>!c._det).slice(0,12);
+  const cola = [...pend];
+  const trab = async () => { while(cola.length) await detalleTD(cola.shift()); };
+  await Promise.all([trab(), trab(), trab()]);
+  if(p.number==null) lista.sort((a,b)=>numOrden(a)-numOrden(b));
+  return lista;
+}
+
+async function abrirRegistro(c){
+  if(c._td && !c._det){ busy = true; render(); await detalleTD(c); busy = false; render(); }
+  dlgRegistrar(c);
 }
 
 async function buscar(text){
@@ -278,10 +434,11 @@ async function buscar(text){
     const r = await consultar(text);
     pendingLang = r.parsed.lang || "Español";
     results = r.cards;
-    if(!results.length) notice = {t:"Sin resultados. Consultas probadas: "+(r.probadas.join("  |  ")||"ninguna")+". Revisa el código o prueba con el nombre."};
+    if(!results.length) notice = {t:"Sin resultados. Consultas probadas: "+(r.probadas.join("  |  ")||"ninguna")+". Revisa el código o prueba con el nombre."+(r.chino ? " Para cartas chinas busca por código de colección y número (por ejemplo CN 047/078) o escribe el nombre en caracteres chinos; los nombres en español o inglés no coinciden en el catálogo chino. Si la carta no está, usa Añadir a mano." : "")};
+    else if(r.fuente==="TCGdex") notice = {t:"Resultados de TCGdex (fuente de respaldo). En cartas chinas y de colecciones muy nuevas el precio de Cardmarket puede faltar: escríbelo a mano al registrar la carta."};
   }catch(e){
     notice = {err:true, t: /respondió 5/.test(e.message)
-      ? "El servicio de precios (pokemontcg.io) está fallando por su lado ("+e.message+"). No es tu conexión ni el número de consultas. Reintenta en unos minutos o añade la carta a mano."
+      ? "El servicio de precios (pokemontcg.io) está fallando por su lado ("+e.message+") y el respaldo tampoco respondió. No es tu conexión ni el número de consultas. Reintenta en unos minutos o añade la carta a mano."
       : "No se pudo consultar los precios ("+e.message+"). Revisa la conexión; también puedes añadir la carta a mano."};
   }
   busy = false; render();
@@ -300,25 +457,30 @@ async function actualizarPrecios(){
   const ids = [...new Set(state.cards.filter(c=>c.status==="stock" && c.apiId).map(c=>c.apiId))];
   if(!ids.length){ notice = {t:"No hay cartas en inventario con identificador de la API."}; render(); return; }
   busy = true; notice = null; render();
-  let ok = 0, fallos = 0, ultimo = "";
+  let ok = 0, fallos = 0, sinPrecio = 0, ultimo = "";
   const cola = [...ids];
   const trabajador = async () => {
     while(cola.length){
       const id = cola.shift();
       try{
-        const j = await apiGet("cards/"+encodeURIComponent(id)+"?select=id,cardmarket");
+        let j;
+        if(id.startsWith("tcgdex:")){
+          const [,lg,...rs] = id.split(":");
+          const d = await tdGet(lg, "cards/"+encodeURIComponent(rs.join(":")));
+          j = {data: d ? tdToCard(d, lg, null) : {}};
+        } else j = await apiGet("cards/"+encodeURIComponent(id)+"?select=id,cardmarket");
         const m = marketOf(j.data||{});
         if(m.eur!=null){
           for(const c of state.cards){ if(c.apiId===id && c.status==="stock"){ c.marketNow = m.eur; c.marketUpdated = today(); ok++; } }
-        }
+        } else sinPrecio++;
       }catch(e){ fallos++; ultimo = e.message; }
     }
   };
   await Promise.all([trabajador(), trabajador(), trabajador()]);
   save();
   notice = fallos
-    ? {err: ok===0, t:"Precios actualizados en "+ok+" carta(s); "+fallos+" sin respuesta ("+ultimo+"). Pulsa de nuevo para reintentar."}
-    : {t:"Precios actualizados en "+ok+" carta(s)."};
+    ? {err: ok===0 && !sinPrecio, t:"Precios actualizados en "+ok+" carta(s); "+fallos+" sin respuesta ("+ultimo+"). Pulsa de nuevo para reintentar."+(sinPrecio?" "+sinPrecio+" sin precio publicado.":"")}
+    : {t:"Precios actualizados en "+ok+" carta(s)."+(sinPrecio?" "+sinPrecio+" sin precio publicado en Cardmarket (cartas chinas o muy nuevas): se mantiene el valor que anotaste; cámbialo con el botón Precio.":"")};
   busy = false; render();
 }
 
@@ -358,7 +520,7 @@ function dlgRegistrar(card){
     h("h3",null,"Registrar: "+card.name),
     h("div",{class:"mut"},(card.set?card.set.name:(card.setName||""))+" · "+(card.number||"")),
     h("br"),
-    field("lang","Idioma",sel(LANGS,pendingLang)),
+    field("lang","Idioma",sel(LANGS,card._etiq||pendingLang)),
     field("ed","Emisión",sel(EDITIONS,"Estándar")),
     field("cond","Estado",sel(CONDS,"Near Mint (NM)")),
     field("buy","Precio de compra (EUR)",h("input",{type:"text",inputmode:"decimal",required:true,placeholder:"0,00"})),
@@ -446,7 +608,7 @@ function vBuscar(){
     h("div",{class:"row"},h("label",{style:"margin:0;flex:3 1 240px"},"Código de serie, número o nombre",inp),
       h("button",{class:"btn",disabled:busy,onclick:go},busy?"Buscando…":"Buscar"),
       h("button",{class:"btn sec",onclick:dlgManual},"Añadir a mano")),
-    h("p",{class:"mut",style:"margin:10px 0 0"},"Formato: código de emisión, idioma y número sobre total, por ejemplo SSP ES 204/191 (el idioma rellena el registro). También sirven SSP 204, 204/191 o el nombre. El precio de referencia es la tendencia de Cardmarket en euros. La base de datos tiene una entrada por carta, no por idioma: el idioma y la emisión se anotan al registrar, y conviene ajustar el valor si tu versión difiere.")
+    h("p",{class:"mut",style:"margin:10px 0 0"},"Formato: código de emisión, idioma y número sobre total, por ejemplo SSP ES 204/191 (el idioma rellena el registro). También sirven SSP 204, 204/191 o el nombre. Para cartas chinas añade CN (simplificado) o TW (tradicional), por ejemplo CN 047/078, y para el aniversario escribe 30 aniversario 004/128. Si la primera base de datos no tiene la carta, se consulta TCGdex. El precio de referencia es la tendencia de Cardmarket en euros. La base de datos tiene una entrada por carta, no por idioma: el idioma y la emisión se anotan al registrar, y conviene ajustar el valor si tu versión difiere.")
   )];
   if(results.length){
     const tarjeta = c => {
@@ -454,15 +616,15 @@ function vBuscar(){
       return h("div",{class:"res"},
         safeImg(c.images&&c.images.small) ? h("img",{src:c.images.small,alt:c.name,loading:"lazy"}) : null,
         h("b",null,c.name),
-        h("div",{class:"mut"},c.set.name+" · "+c.number+"/"+c.set.printedTotal+(c.rarity?" · "+c.rarity:"")),
-        h("div",null,"Tendencia Cardmarket: ",h("b",null,fmt(m.eur))),
+        h("div",{class:"mut"},c.set.name+" · "+numCT(c)+(c.rarity?" · "+c.rarity:"")),
+        h("div",null,"Tendencia Cardmarket: ",h("b",null,(c._td && !c._det) ? "se consulta al registrar" : (m.eur==null && c._td ? "sin precio" : fmt(m.eur)))),
         h("div",{class:"mut"},"Mínimo: "+fmt(m.low)+(m.usd!=null?" · TCGplayer: "+usd.format(m.usd):"")),
-        h("button",{class:"btn",onclick:()=>dlgRegistrar(c)},"Tengo esta carta"));
+        h("button",{class:"btn",disabled:busy,onclick:()=>abrirRegistro(c)},"Tengo esta carta"));
     };
     const grid = h("div",{class:"grid"});
     const pintar = () => {
       const f = norm(resFiltro);
-      const lista = f ? results.filter(c=>norm(c.set.name+" "+c.number+"/"+c.set.printedTotal+" "+(c.rarity||"")).includes(f)) : results;
+      const lista = f ? results.filter(c=>norm(c.set.name+" "+numCT(c)+" "+(c.rarity||"")).includes(f)) : results;
       grid.replaceChildren(...(lista.length ? lista.map(tarjeta) : [h("div",{class:"mut"},"Ninguna coincide con el filtro.")]));
     };
     if(results.length>4){
@@ -573,7 +735,7 @@ async function comprimir(file){
 const PROMPT_FOTO = "Identifica las cartas de Pokémon TCG visibles en esta foto. Devuelve SOLO un array JSON, sin texto adicional. Una entrada por carta, con estos campos: "+
  "name (nombre tal como se lee en la carta), set_code (código de emisión impreso en la parte inferior, por ejemplo SSP; null si no se lee), "+
  "number (número de la carta, por ejemplo \"204\"; null si no se lee), total (total impreso de la colección como número, por ejemplo 191; null si no se lee), "+
- "language (idioma según el texto de la carta: Español, Inglés, Japonés, Coreano, Chino, Alemán, Francés, Italiano o Portugués), confidence (de 0 a 1). "+
+ "language (idioma según el texto de la carta: Español, Inglés, Japonés, Coreano, Chino simplificado, Chino tradicional, Alemán, Francés, Italiano o Portugués; en las cartas chinas lee el código de colección y el número impresos abajo), confidence (de 0 a 1). "+
  "No inventes datos: si un campo no se lee con claridad, usa null. Si una misma carta aparece repetida, repite la entrada.";
 
 async function leerConClaude(b64){
@@ -596,8 +758,9 @@ async function leerConClaude(b64){
 }
 
 function textoBusqueda(d){
-  if(d.set_code && d.number) return d.set_code+" "+d.number+(d.total?"/"+d.total:"");
-  return [d.name, d.number].filter(Boolean).join(" ");
+  const lg = /simplificado/i.test(d.language||"") ? "CN " : (/tradicional/i.test(d.language||"") ? "TW " : (/^chino$/i.test(d.language||"") ? "ZH " : ""));
+  if(d.set_code && d.number) return d.set_code+" "+lg+d.number+(d.total?"/"+d.total:"");
+  return lg+[d.name, d.number].filter(Boolean).join(" ");
 }
 
 async function resolver(d){
@@ -655,7 +818,7 @@ function agregarALote(){
   let n = 0;
   for(const d of detected.filter(x=>x.sel && x.card)){
     const c = d.card;
-    state.lot.items.push({id:uid(), name:c.name, setName:c.set.name, number:c.number+"/"+c.set.printedTotal, image:safeImg(c.images&&c.images.small),
+    state.lot.items.push({id:uid(), name:c.name, setName:c.set.name, number:numCT(c), image:safeImg(c.images&&c.images.small),
       lang:d.lang||"Español", cond:"Near Mint (NM)", qty:d.qty||1, market:marketOf(c).eur, apiId:c.id});
     n++;
   }
@@ -726,7 +889,7 @@ function vLote(){
         h("td",null,h("input",{type:"checkbox",checked:d.sel,disabled:!c,onchange:e=>{d.sel=e.target.checked;}})),
         h("td",null,c&&safeImg(c.images&&c.images.small)?h("img",{src:c.images.small,alt:""}):null,
           c?h("b",null,c.name):h("span",{class:"mut"},"Sin carta"),
-          c?h("div",{class:"mut"},c.set.name+" · "+c.number+"/"+c.set.printedTotal):null, opts),
+          c?h("div",{class:"mut"},c.set.name+" · "+numCT(c)):null, opts),
         h("td",null,inp,h("div",{class:d.status==="ok"?"mut pos":d.status==="err"?"mut neg":"mut"},est+(d.error?": "+d.error:""))),
         h("td",{style:"width:70px"},h("input",{type:"number",min:1,value:d.qty,onchange:e=>{d.qty=Math.max(1,parseInt(e.target.value,10)||1);}})),
         h("td",{class:"n"},fmt(m&&m.eur)));
@@ -815,7 +978,7 @@ const ICONS = {
   vendidas:'<svg viewBox="0 0 24 24"><path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.5" cy="7.5" r="1.2"/></svg>',
   resumen:'<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>'
 };
-const APP_VERSION = "7";
+const APP_VERSION = "8";
 function render(){
   document.getElementById("nav").replaceChildren(...TABS.map(([k,t])=>{
     const b = h("button",{class:tab===k?"on":"",onclick:()=>{tab=k;notice=null;render();}});
