@@ -211,7 +211,7 @@ function parseCode(text){
     const tok = raw.replace(/^#/,"");
     let m;
     if(!tok) continue;
-    if((m = tok.match(/^([a-z]*\d+[a-z]*)\/(\d+)$/i))){ numberRaw = m[1]; number = stripZeros(m[1]); total = parseInt(m[2],10); }
+    if((m = tok.match(/^([a-z]*\d+[a-z]*)\/([a-z]*)(\d+)$/i))){ numberRaw = m[1]; number = stripZeros(m[1]); total = parseInt(m[3],10); }
     else if(LANG_CODES[tok.toUpperCase()] && lang==null && toks.length>1){ lang = LANG_CODES[tok.toUpperCase()]; }
     else rest.push(tok);
   }
@@ -240,6 +240,7 @@ async function buildPlan(p){
   const nums = [...new Set([p.number, p.numberRaw].filter(Boolean))];
   const setQ = setIds.length===1 ? "set.id:"+setIds[0] : "("+setIds.map(i=>"set.id:"+i).join(" OR ")+")";
   if(p.number!=null && setIds.length){
+    if(nm) for(const n of nums) plan.push(setQ+" number:"+n+` name:"${nm}*"`);
     for(const n of nums) plan.push(setQ+" number:"+n);
     if(nm) plan.push(setQ+` name:"${nm}*"`);
   } else if(setIds.length){
@@ -258,6 +259,17 @@ async function buildPlan(p){
   return [...new Set(plan)];
 }
 
+function imgCarta(c){
+  const u = safeImg(c.images && c.images.small);
+  const ph = () => h("div",{class:"mut",style:"height:60px;display:flex;align-items:center"},"Sin imagen");
+  if(!u) return ph();
+  const im = h("img",{src:u,alt:c.name,loading:"lazy"});
+  im.onerror = () => {
+    if(/\.webp$/.test(im.src)){ im.onerror = () => im.replaceWith(ph()); im.src = im.src.replace(/\.webp$/,".png"); }
+    else im.replaceWith(ph());
+  };
+  return im;
+}
 const numCT = c => c.number + (c.set && c.set.printedTotal ? "/"+c.set.printedTotal : "");
 const numOrden = c => { const n = parseInt(c.number,10); return isNaN(n) ? 1e9 : n; };
 
@@ -277,7 +289,7 @@ async function consultar(text){
         alguna = true;
         if(r.length){
           if(p.number!=null){
-            const sc = c => (c.number===p.number ? (p.total && c.set.printedTotal===p.total ? 0 : 1) : 2);
+            const sc = c => (norm(c.number)===norm(p.number) ? (p.total && c.set.printedTotal===p.total ? 0 : 1) : 2);
             r.sort((a,b)=>sc(a)-sc(b));
           } else if(soloSet){ r.sort((a,b)=>numOrden(a)-numOrden(b)); }
           return {cards:r, parsed:p, probadas, fuente:"pokemontcg.io"};
@@ -404,11 +416,11 @@ async function consultarTD(p, lang, probadas){
       for(const b of j.cards) lista.push(tdToCard(b, lang, info));
     }
     if(p.number!=null) lista = lista.filter(c=>mismoNum({localId:c.number}));
-    if(nm && lista.length>1){
-      const w = norm(nm); const f = lista.filter(c=>norm(c.name).includes(w));
-      if(f.length) lista = f;
+    if(nm){
+      const w = norm(nm); lista = lista.filter(c=>norm(c.name).includes(w));
     }
-  } else if(nm){
+  }
+  if(!lista.length && nm){
     probadas.push("tcgdex "+lang+" cards?name="+nm);
     const j = await tdGet(lang, "cards?name="+encodeURIComponent(nm));
     for(const b of (Array.isArray(j)?j:[])) lista.push(tdToCard(b, lang, null));
@@ -614,7 +626,7 @@ function vBuscar(){
     const tarjeta = c => {
       const m = marketOf(c);
       return h("div",{class:"res"},
-        safeImg(c.images&&c.images.small) ? h("img",{src:c.images.small,alt:c.name,loading:"lazy"}) : null,
+        imgCarta(c),
         h("b",null,c.name),
         h("div",{class:"mut"},c.set.name+" · "+numCT(c)+(c.rarity?" · "+c.rarity:"")),
         h("div",null,"Tendencia Cardmarket: ",h("b",null,(c._td && !c._det) ? "se consulta al registrar" : (m.eur==null && c._td ? "sin precio" : fmt(m.eur)))),
@@ -978,7 +990,7 @@ const ICONS = {
   vendidas:'<svg viewBox="0 0 24 24"><path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.5" cy="7.5" r="1.2"/></svg>',
   resumen:'<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>'
 };
-const APP_VERSION = "8";
+const APP_VERSION = "9";
 function render(){
   document.getElementById("nav").replaceChildren(...TABS.map(([k,t])=>{
     const b = h("button",{class:tab===k?"on":"",onclick:()=>{tab=k;notice=null;render();}});
