@@ -63,6 +63,17 @@ main{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px
 td input[type=number]{padding:6px}
 td select{margin-top:4px;font-size:13px}
 
+/* Inventario en tarjetas (móvil) */
+.inv-cards{display:none}
+.icard{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.icard .top{display:flex;gap:10px;align-items:flex-start}
+.icard .top img{width:56px;border-radius:6px;object-fit:contain}
+.icard .datos{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:left}
+.icard .datos div{font-size:13px}
+.icard .acc{display:flex;flex-wrap:wrap;gap:6px}
+.icard .acc .btn{padding:9px 12px}
+@media (max-width:700px){ .inv-cards{display:flex;flex-direction:column;gap:10px} .inv-tabla{display:none} }
+
 /* Cabecera y navegación */
 header{background:linear-gradient(135deg,#17265a,#2f5fd0);color:#fff;border-bottom:0;box-shadow:0 2px 14px rgba(0,0,0,.28);flex-wrap:wrap;align-items:center}
 .brand{display:flex;align-items:center;gap:10px;order:1}
@@ -680,6 +691,13 @@ function vInventario(){
   const head = h("div",{class:"row",style:"margin-bottom:12px"},
     h("button",{class:"btn",disabled:busy,onclick:actualizarPrecios},busy?"Actualizando…":"Actualizar precios de mercado"));
   if(!list.length) return [head,h("div",{class:"panel mut"},"Aún no hay cartas en inventario. Búscalas y regístralas con «Tengo esta carta».")];
+  const aLote = c => { state.lot.items.push({id:uid(),name:c.name,setName:c.setName,number:c.number,image:c.image,lang:c.lang,cond:c.cond,qty:1,market:c.marketNow,apiId:c.apiId});save();notice={t:"Añadida al lote."};render(); };
+  const acciones = c => [
+    h("button",{class:"btn",onclick:()=>dlgVender(c)},"Vender"),
+    h("button",{class:"btn sec",onclick:()=>dlgEditar(c)},"Editar"),
+    h("button",{class:"btn sec",onclick:()=>dlgPrecio(c)},"Precio"),
+    h("button",{class:"btn sec",onclick:()=>aLote(c)},"Lote"),
+    h("button",{class:"btn sec neg",onclick:()=>dlgBorrar(c)},"×")];
   const rows = list.map(c=>{
     const d = c.marketNow!=null ? c.marketNow - c.buyPrice : null;
     return h("tr",null,
@@ -688,16 +706,26 @@ function vInventario(){
       h("td",{class:"n"},fmt(c.buyPrice),h("div",{class:"mut"},c.buyDate)),
       h("td",{class:"n"},fmt(c.marketNow),h("div",{class:"mut"},c.marketUpdated||"")),
       h("td",{class:"n "+cls(d)},fmt(d),h("div",null,c.buyPrice>0&&d!=null?pct(d/c.buyPrice):"—")),
-      h("td",{class:"n"},
-        h("button",{class:"btn",onclick:()=>dlgVender(c)},"Vender")," ",
-        h("button",{class:"btn sec",onclick:()=>dlgEditar(c)},"Editar")," ",
-        h("button",{class:"btn sec",onclick:()=>dlgPrecio(c)},"Precio")," ",
-        h("button",{class:"btn sec",onclick:()=>{state.lot.items.push({id:uid(),name:c.name,setName:c.setName,number:c.number,image:c.image,lang:c.lang,cond:c.cond,qty:1,market:c.marketNow,apiId:c.apiId});save();notice={t:"Añadida al lote."};render();}},"Lote")," ",
-        h("button",{class:"btn sec neg",onclick:()=>dlgBorrar(c)},"×")));
+      h("td",{class:"n"},acciones(c).flatMap((b,i)=>i?[" ",b]:[b])));
   });
-  return [head,h("div",{class:"panel tw"},h("table",null,
-    h("thead",null,h("tr",null,["Carta","Idioma y estado","Compra","Mercado","Plusvalía latente",""].map((t,i)=>h("th",{class:i>=2?"n":""},t)))),
-    h("tbody",null,rows)))];
+  const tarjetas = list.map(c=>{
+    const d = c.marketNow!=null ? c.marketNow - c.buyPrice : null;
+    return h("div",{class:"icard"},
+      h("div",{class:"top"},
+        c.image?h("img",{src:c.image,alt:""}):null,
+        h("div",null,h("b",null,c.name),h("div",{class:"mut"},[c.setName,c.number].filter(Boolean).join(" · ")),
+          h("div",{class:"mut"},c.lang+" · "+c.edition+" · "+c.cond))),
+      h("div",{class:"datos"},
+        h("div",null,h("div",{class:"mut"},"Compra"),h("b",null,fmt(c.buyPrice)),h("div",{class:"mut"},c.buyDate)),
+        h("div",null,h("div",{class:"mut"},"Mercado"),h("b",null,fmt(c.marketNow)),h("div",{class:"mut"},c.marketUpdated||"")),
+        h("div",{class:cls(d)},h("div",{class:"mut"},"Plusvalía"),h("b",null,fmt(d)),h("div",null,c.buyPrice>0&&d!=null?pct(d/c.buyPrice):"—"))),
+      h("div",{class:"acc"},acciones(c)));
+  });
+  return [head,
+    h("div",{class:"inv-cards"},tarjetas),
+    h("div",{class:"panel tw inv-tabla"},h("table",null,
+      h("thead",null,h("tr",null,["Carta","Idioma y estado","Compra","Mercado","Plusvalía latente",""].map((t,i)=>h("th",{class:i>=2?"n":""},t)))),
+      h("tbody",null,rows)))];
 }
 
 function vVendidas(){
@@ -1018,7 +1046,7 @@ const ICONS = {
   vendidas:'<svg viewBox="0 0 24 24"><path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.5" cy="7.5" r="1.2"/></svg>',
   resumen:'<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>'
 };
-const APP_VERSION = "10";
+const APP_VERSION = "11";
 function render(){
   document.getElementById("nav").replaceChildren(...TABS.map(([k,t])=>{
     const b = h("button",{class:tab===k?"on":"",onclick:()=>{tab=k;notice=null;render();}});
