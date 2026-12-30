@@ -594,6 +594,33 @@ function dlgVender(c){
   openDlg([form]); upd();
 }
 
+function dlgEditar(c){
+  const f = {};
+  const op = (arr, v) => (arr.includes(v) || !v ? arr : [v, ...arr]);
+  const sel = (arr, v) => h("select",null,op(arr,v).map(x=>h("option",{value:x,selected:x===v},x)));
+  const form = h("form",{onsubmit:ev=>{
+    ev.preventDefault();
+    const buy = num(f.buy.value);
+    if(buy==null || buy<0){ f.buy.focus(); return; }
+    Object.assign(c,{buyPrice:buy, buyDate:f.date.value||c.buyDate, lang:f.lang.value, edition:f.ed.value, cond:f.cond.value, notes:f.notes.value.trim()});
+    save(); closeDlg(); notice={t:"Datos de "+c.name+" actualizados."}; render();
+  }},
+    h("h3",null,"Editar: "+c.name),
+    h("div",{class:"mut"},[c.setName,c.number].filter(Boolean).join(" · ")),
+    h("br"),
+    h("label",null,"Precio de compra (EUR)",f.buy=h("input",{type:"text",inputmode:"decimal",required:true,value:String(c.buyPrice).replace(".",",")})),
+    h("label",null,"Fecha de compra",f.date=h("input",{type:"date",value:c.buyDate||today()})),
+    h("label",null,"Idioma",f.lang=sel(LANGS,c.lang)),
+    h("label",null,"Emisión",f.ed=sel(EDITIONS,c.edition)),
+    h("label",null,"Estado",f.cond=sel(CONDS,c.cond)),
+    h("label",null,"Notas",f.notes=h("input",{type:"text",value:c.notes||""})),
+    h("div",{class:"row"},
+      h("button",{class:"btn",type:"submit"},"Guardar cambios"),
+      h("button",{class:"btn sec",type:"button",onclick:closeDlg},"Cancelar"))
+  );
+  openDlg([form]);
+}
+
 function dlgPrecio(c){
   const inpt = h("input",{type:"text",inputmode:"decimal",value:c.marketNow!=null?String(c.marketNow).replace(".",","):""});
   const form = h("form",{onsubmit:ev=>{ev.preventDefault(); c.marketNow=num(inpt.value); c.marketUpdated=today(); save(); closeDlg(); render();}},
@@ -663,6 +690,7 @@ function vInventario(){
       h("td",{class:"n "+cls(d)},fmt(d),h("div",null,c.buyPrice>0&&d!=null?pct(d/c.buyPrice):"—")),
       h("td",{class:"n"},
         h("button",{class:"btn",onclick:()=>dlgVender(c)},"Vender")," ",
+        h("button",{class:"btn sec",onclick:()=>dlgEditar(c)},"Editar")," ",
         h("button",{class:"btn sec",onclick:()=>dlgPrecio(c)},"Precio")," ",
         h("button",{class:"btn sec",onclick:()=>{state.lot.items.push({id:uid(),name:c.name,setName:c.setName,number:c.number,image:c.image,lang:c.lang,cond:c.cond,qty:1,market:c.marketNow,apiId:c.apiId});save();notice={t:"Añadida al lote."};render();}},"Lote")," ",
         h("button",{class:"btn sec neg",onclick:()=>dlgBorrar(c)},"×")));
@@ -990,7 +1018,7 @@ const ICONS = {
   vendidas:'<svg viewBox="0 0 24 24"><path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.5" cy="7.5" r="1.2"/></svg>',
   resumen:'<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>'
 };
-const APP_VERSION = "9";
+const APP_VERSION = "10";
 function render(){
   document.getElementById("nav").replaceChildren(...TABS.map(([k,t])=>{
     const b = h("button",{class:tab===k?"on":"",onclick:()=>{tab=k;notice=null;render();}});
