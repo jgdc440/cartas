@@ -74,6 +74,15 @@ td select{margin-top:4px;font-size:13px}
 .icard .acc .btn{padding:9px 12px}
 @media (max-width:700px){ .inv-cards{display:flex;flex-direction:column;gap:10px} .inv-tabla{display:none} }
 
+/* Lotes */
+.lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+.chip{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;border:1px solid var(--line);color:var(--mut);vertical-align:middle}
+.chip.venta{color:var(--pri);border-color:var(--pri)}
+.chip.vendido{color:var(--pos);border-color:var(--pos)}
+.chip.descartado{opacity:.7}
+.icard label{margin:0}
+.icard .datos input{width:100%}
+
 /* Cabecera y navegación */
 header{background:linear-gradient(135deg,#17265a,#2f5fd0);color:#fff;border-bottom:0;box-shadow:0 2px 14px rgba(0,0,0,.28);flex-wrap:wrap;align-items:center}
 .brand{display:flex;align-items:center;gap:10px;order:1}
@@ -122,9 +131,33 @@ let lastQuery = "";
 let busy = false;
 let notice = null;
 
+function mkId(){ return Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
+/* Pasa el lote único de versiones anteriores a la lista de lotes: sus cartas pasan al inventario y quedan reservadas */
+function migrar(s){
+  s.lots = Array.isArray(s.lots) ? s.lots : [];
+  const old = s.lot, hoy = new Date().toISOString().slice(0,10);
+  if(old && Array.isArray(old.items) && old.items.length){
+    const lot = {id:mkId(), name:"Lote "+(s.lots.length+1), status:"borrador", discount:parseFloat(String(old.discount).replace(",","."))||15, created:hoy, items:[]};
+    for(const x of old.items){
+      for(let k=0; k<(x.qty||1); k++){
+        let c = s.cards.find(y=>y.status==="stock" && y.apiId && y.apiId===x.apiId && !lot.items.some(i=>i.cardId===y.id) && !s.lots.some(l=>l.items.some(i=>i.cardId===y.id)));
+        if(!c){
+          c = {id:mkId(), apiId:x.apiId||null, name:x.name, setName:x.setName||"", number:String(x.number||"").split("/")[0], image:x.image||"", rarity:"",
+            lang:x.lang||"Español", edition:"Estándar", cond:x.cond||"Near Mint (NM)", notes:"Migrada desde el lote anterior", buyPrice:(x.cost!=null?x.cost:0), buyDate:hoy,
+            marketAtBuy:x.market!=null?x.market:null, marketNow:x.market!=null?x.market:null, marketUpdated:hoy, status:"stock"};
+          s.cards.push(c);
+        }
+        lot.items.push({cardId:c.id, price:x.price!=null?x.price:null});
+      }
+    }
+    s.lots.push(lot);
+  }
+  delete s.lot;
+  return s;
+}
 function load(){
-  try{ const s = JSON.parse(localStorage.getItem(LS_KEY)); if(s && Array.isArray(s.cards)){ s.lot = s.lot || {items:[],discount:15,cost:""}; s.claudeKey = s.claudeKey||""; return s; } }catch(e){}
-  return {cards:[], apiKey:"", claudeKey:"", lot:{items:[],discount:15,cost:""}, setsCache:null};
+  try{ const s = JSON.parse(localStorage.getItem(LS_KEY)); if(s && Array.isArray(s.cards)){ migrar(s); s.claudeKey = s.claudeKey||""; return s; } }catch(e){}
+  return {cards:[], apiKey:"", claudeKey:"", lots:[], setsCache:null};
 }
 function save(){ try{ localStorage.setItem(LS_KEY, JSON.stringify(state)); }catch(e){ notice = {err:true, t:"No se pudo guardar en este navegador. Exporta una copia de seguridad."}; } }
 
@@ -691,18 +724,22 @@ function vInventario(){
   const head = h("div",{class:"row",style:"margin-bottom:12px"},
     h("button",{class:"btn",disabled:busy,onclick:actualizarPrecios},busy?"Actualizando…":"Actualizar precios de mercado"));
   if(!list.length) return [head,h("div",{class:"panel mut"},"Aún no hay cartas en inventario. Búscalas y regístralas con «Tengo esta carta».")];
-  const aLote = c => { state.lot.items.push({id:uid(),name:c.name,setName:c.setName,number:c.number,image:c.image,lang:c.lang,cond:c.cond,qty:1,market:c.marketNow,apiId:c.apiId});save();notice={t:"Añadida al lote."};render(); };
-  const acciones = c => [
+  
+  const enLote = c => { const lo = loteDe(c); return lo ? h("span",{class:"chip "+lo.status},"En lote: "+lo.name) : null; };
+  const acciones = c => { const lo = loteDe(c); return lo ? [
+    h("button",{class:"btn sec",onclick:()=>dlgEditar(c)},"Editar"),
+    h("button",{class:"btn sec",onclick:()=>dlgPrecio(c)},"Precio"),
+    h("button",{class:"btn sec",onclick:()=>{tab="lote";loteAbierto=lo.id;lotMsg=null;notice=null;render();}},"Ver lote")] : [
     h("button",{class:"btn",onclick:()=>dlgVender(c)},"Vender"),
     h("button",{class:"btn sec",onclick:()=>dlgEditar(c)},"Editar"),
     h("button",{class:"btn sec",onclick:()=>dlgPrecio(c)},"Precio"),
-    h("button",{class:"btn sec",onclick:()=>aLote(c)},"Lote"),
-    h("button",{class:"btn sec neg",onclick:()=>dlgBorrar(c)},"×")];
+    h("button",{class:"btn sec",onclick:()=>dlgAgregarALote(c)},"Lote"),
+    h("button",{class:"btn sec neg",onclick:()=>dlgBorrar(c)},"×")]; };
   const rows = list.map(c=>{
     const d = c.marketNow!=null ? c.marketNow - c.buyPrice : null;
     return h("tr",null,
       h("td",null,c.image?h("img",{src:c.image,alt:""}):null,h("b",null,c.name),h("div",{class:"mut"},[c.setName,c.number].filter(Boolean).join(" · "))),
-      h("td",null,c.lang,h("div",{class:"mut"},c.edition+" · "+c.cond)),
+      h("td",null,c.lang,h("div",{class:"mut"},c.edition+" · "+c.cond),enLote(c)),
       h("td",{class:"n"},fmt(c.buyPrice),h("div",{class:"mut"},c.buyDate)),
       h("td",{class:"n"},fmt(c.marketNow),h("div",{class:"mut"},c.marketUpdated||"")),
       h("td",{class:"n "+cls(d)},fmt(d),h("div",null,c.buyPrice>0&&d!=null?pct(d/c.buyPrice):"—")),
@@ -714,7 +751,7 @@ function vInventario(){
       h("div",{class:"top"},
         c.image?h("img",{src:c.image,alt:""}):null,
         h("div",null,h("b",null,c.name),h("div",{class:"mut"},[c.setName,c.number].filter(Boolean).join(" · ")),
-          h("div",{class:"mut"},c.lang+" · "+c.edition+" · "+c.cond))),
+          h("div",{class:"mut"},c.lang+" · "+c.edition+" · "+c.cond),enLote(c))),
       h("div",{class:"datos"},
         h("div",null,h("div",{class:"mut"},"Compra"),h("b",null,fmt(c.buyPrice)),h("div",{class:"mut"},c.buyDate)),
         h("div",null,h("div",{class:"mut"},"Mercado"),h("b",null,fmt(c.marketNow)),h("div",{class:"mut"},c.marketUpdated||"")),
@@ -734,7 +771,7 @@ function vVendidas(){
   const rows = list.map(c=>{
     const r = ventaCalc(c);
     return h("tr",null,
-      h("td",null,c.image?h("img",{src:c.image,alt:""}):null,h("b",null,c.name),h("div",{class:"mut"},c.lang+" · "+c.cond)),
+      h("td",null,c.image?h("img",{src:c.image,alt:""}):null,h("b",null,c.name),h("div",{class:"mut"},c.lang+" · "+c.cond+(c.lotName?" · lote "+c.lotName:""))),
       h("td",{class:"n"},fmt(c.buyPrice)),
       h("td",{class:"n"},fmt(c.sellPrice),h("div",{class:"mut"},"Com.: "+fmt(c.fees||0)+" · "+c.sellDate)),
       h("td",{class:"n"},fmt(c.marketAtSale)),
@@ -769,7 +806,7 @@ function vResumen(){
         h("button",{class:"btn sec",onclick:exportJSON},"Copia de seguridad (JSON)"),
         h("label",{class:"btn sec",style:"position:relative;margin:0;text-align:center;overflow:hidden"},"Importar copia",
           h("input",{type:"file",style:"position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer",onchange:e=>importJSON(e.target.files[0])})),
-        h("button",{class:"btn sec",onclick:async()=>{ try{ await navigator.clipboard.writeText(JSON.stringify({cards:state.cards,lot:state.lot})); notice={t:"Copia en el portapapeles. Pégala en el campo de importación del otro dispositivo."}; }catch(e){ notice={err:true,t:"No se pudo copiar. Usa la copia de seguridad en archivo."}; } render(); }},"Copiar datos al portapapeles")),
+        h("button",{class:"btn sec",onclick:async()=>{ try{ await navigator.clipboard.writeText(JSON.stringify({cards:state.cards,lots:state.lots})); notice={t:"Copia en el portapapeles. Pégala en el campo de importación del otro dispositivo."}; }catch(e){ notice={err:true,t:"No se pudo copiar. Usa la copia de seguridad en archivo."}; } render(); }},"Copiar datos al portapapeles")),
       h("label",{style:"margin-top:12px"},"Importar pegando el contenido de una copia",
         (()=>{ const ta=h("textarea",{rows:3,placeholder:"Pega aquí el texto de la copia (JSON)"}); ta.id="pegarCopia"; return ta; })()),
       h("button",{class:"btn sec",onclick:()=>{ importJSON(null, document.getElementById("pegarCopia").value); }},"Importar texto pegado"),
@@ -864,7 +901,7 @@ async function procesarFotos(files){
         if(x && (x.name || x.number)) detected.push({text:textoBusqueda(x), name:x.name||"", lang:x.language||"Español", qty:1, sel:true, status:"pend"});
       }
     }
-    lotMsg = {t:detected.length+" carta(s) detectadas. Revisa cada una antes de añadirla al lote."};
+    lotMsg = {t:detected.length+" carta(s) detectadas. Revisa cada una antes de añadirla."};
   }catch(e){ lotMsg = {err:true, t:"No se pudo leer la foto: "+e.message}; }
   lotBusy = false; render(); await resolverTodas();
 }
@@ -882,131 +919,314 @@ function procesarLista(texto){
   listaTexto = ""; render(); resolverTodas();
 }
 
-function agregarALote(){
-  let n = 0;
-  for(const d of detected.filter(x=>x.sel && x.card)){
-    const c = d.card;
-    state.lot.items.push({id:uid(), name:c.name, setName:c.set.name, number:numCT(c), image:safeImg(c.images&&c.images.small),
-      lang:d.lang||"Español", cond:"Near Mint (NM)", qty:d.qty||1, market:marketOf(c).eur, apiId:c.id});
-    n++;
-  }
-  detected = detected.filter(x=>!(x.sel && x.card));
-  save(); lotMsg = {t:n+" carta(s) añadidas al lote."}; render();
-}
-
+/* ---------- Lotes (varios, con estados) ---------- */
+let loteAbierto = null;
+let detCost = "";
+const ABIERTOS = ["borrador","venta"];
+const ESTADO_LOTE = {borrador:"Borrador", venta:"En venta", vendido:"Vendido", descartado:"Descartado"};
+const abierto = l => ABIERTOS.includes(l.status);
+const cartaDe = id => state.cards.find(c=>c.id===id);
+const loteDe = c => state.lots.find(l=>abierto(l) && l.items.some(i=>i.cardId===c.id));
+const libre = c => c.status==="stock" && !loteDe(c);
+const loteActual = () => state.lots.find(l=>l.id===loteAbierto) || null;
 const dineroIn = v => v==null ? "" : String(v).replace(".",",");
-function precioU(x){
-  if(x.price!=null) return x.price;
-  const d = Math.min(100, Math.max(0, num(state.lot.discount)||0));
-  return x.market!=null ? Math.round(x.market*(1-d/100)*20)/20 : null;
+function nuevoLote(){
+  const l = {id:uid(), name:"Lote "+(state.lots.length+1), status:"borrador", discount:15, created:today(), items:[]};
+  state.lots.push(l); return l;
 }
-function loteCalc(){
-  const it = state.lot.items, lotCost = num(state.lot.cost);
-  const explTot = it.filter(x=>x.cost!=null).reduce((a,x)=>a+x.cost*x.qty,0);
-  const libres = it.filter(x=>x.cost==null);
-  const wsum = libres.reduce((a,x)=>a+(x.market||0)*x.qty,0);
-  const unidades = libres.reduce((a,x)=>a+x.qty,0);
-  const resto = lotCost!=null ? Math.max(0, lotCost-explTot) : null;
-  const rows = it.map(x=>{
-    const pu = precioU(x);
-    let cu = x.cost;
-    if(cu==null && resto!=null) cu = wsum>0 ? resto*((x.market||0)/wsum) : resto/Math.max(1,unidades);
-    return {x, pu, cu, estimado:x.cost==null && cu!=null,
-      sub: pu!=null ? pu*x.qty : null, costSub: cu!=null ? cu*x.qty : null,
-      marg: (pu!=null && cu!=null) ? pu-cu : null};
-  });
-  const venta = rows.reduce((a,r)=>a+(r.sub||0),0);
-  const val = it.reduce((a,x)=>a+(x.market||0)*x.qty,0);
-  const coste = rows.length && rows.every(r=>r.cu!=null) ? rows.reduce((a,r)=>a+r.costSub,0) : null;
-  return {rows, n:it.reduce((a,x)=>a+x.qty,0), unicas:it.length, val, venta, coste,
-    gan: coste!=null ? venta-coste : null, sinPrecio: rows.filter(r=>r.pu==null).length};
+function precioItem(l, it){
+  if(it.price!=null) return it.price;
+  const c = cartaDe(it.cardId); if(!c || c.marketNow==null) return null;
+  const d = Math.min(100, Math.max(0, num(l.discount)||0));
+  return Math.round(c.marketNow*(1-d/100)*20)/20;
 }
-
-function textoAnuncio(){
-  const c = loteCalc(); const short = s => { const m = String(s).match(/\(([^)]+)\)/); return m?m[1]:s; };
-  const l = ["Lote de "+c.n+" cartas Pokémon ("+c.unicas+" diferentes)",""];
-  for(const r of c.rows) l.push("- "+r.x.qty+"x "+r.x.name+" ("+r.x.setName+" "+r.x.number+"), "+r.x.lang+", "+short(r.x.cond)+": "+fmt(r.pu)+(r.x.qty>1?" c/u":""));
-  l.push("", "Total del lote: "+fmt(c.venta), "Valor aproximado de mercado (Cardmarket, tendencia): "+fmt(c.val),
+function loteCalc(l){
+  const rows = l.items.map(it=>{ const c = cartaDe(it.cardId); if(!c) return null; const pu = precioItem(l,it); return {it, c, pu, marg: pu!=null ? pu-c.buyPrice : null}; }).filter(Boolean);
+  const venta = rows.reduce((a,r)=>a+(r.pu||0),0), val = rows.reduce((a,r)=>a+(r.c.marketNow||0),0), coste = rows.reduce((a,r)=>a+r.c.buyPrice,0);
+  return {rows, n:rows.length, venta, val, coste, gan:venta-coste, sinPrecio:rows.filter(r=>r.pu==null).length};
+}
+function loteVendidoCalc(l){
+  const cs = l.items.map(i=>cartaDe(i.cardId)).filter(c=>c && c.status==="sold");
+  const rs = cs.map(ventaCalc);
+  return {cs, n:cs.length, venta:cs.reduce((a,c)=>a+(c.sellPrice||0),0), fees:cs.reduce((a,c)=>a+(c.fees||0),0), net:rs.reduce((a,r)=>a+r.net,0),
+    coste:cs.reduce((a,c)=>a+c.buyPrice,0), gC:rs.reduce((a,r)=>a+r.vsCompra,0), gM:rs.reduce((a,r)=>a+(r.vsMercado||0),0), sinMercado:cs.filter(c=>c.marketAtSale==null).length};
+}
+function repartir(total, pesos){
+  const T = Math.round(total*100);
+  let w = pesos.map(x=>Math.max(0,x||0)); if(!w.some(x=>x>0)) w = w.map(()=>1);
+  const S = w.reduce((a,b)=>a+b,0);
+  const base = w.map(x=>Math.floor(T*x/S));
+  let resto = T - base.reduce((a,b)=>a+b,0);
+  const orden = w.map((x,i)=>({i, r:T*x/S-base[i]})).sort((a,b)=>b.r-a.r);
+  for(let k=0; k<resto; k++) base[orden[k].i]++;
+  return base.map(x=>x/100);
+}
+function textoAnuncio(l){
+  const c = loteCalc(l); const short = s => { const m = String(s).match(/\(([^)]+)\)/); return m?m[1]:s; };
+  const t = ["Lote de "+c.n+" cartas Pokémon",""];
+  for(const r of c.rows) t.push("- "+r.c.name+" ("+r.c.setName+" "+r.c.number+"), "+r.c.lang+", "+short(r.c.cond)+": "+fmt(r.pu));
+  t.push("", "Total del lote: "+fmt(c.venta), "Valor aproximado de mercado (Cardmarket, tendencia): "+fmt(c.val),
     "", "Envío cuidadoso en fundas y rígido. Consulta por envío conjunto con otros artículos.");
-  return l.join("\n");
+  return t.join("\n");
 }
 
-function vLote(){
-  const out = [];
-  if(lotMsg) out.push(h("div",{class:"msg"+(lotMsg.err?" err":"")},lotMsg.t));
+/* Cartas leídas por foto o lista: entran al inventario (y, si se pide, al lote) */
+async function agregarDetectadas(l, alLote){
+  const sel = detected.filter(x=>x.sel && x.card);
+  if(!sel.length){ lotMsg = {err:true, t:"No hay cartas seleccionadas con resultado."}; render(); return; }
+  lotBusy = true; render();
+  const units = [];
+  for(const d of sel){
+    await detalleTD(d.card);
+    for(let k=0; k<(d.qty||1); k++) units.push({d, c:d.card, market:marketOf(d.card).eur, cost:num(d.cost)});
+  }
+  const total = num(detCost);
+  const explicit = units.filter(u=>u.cost!=null);
+  const libres = units.filter(u=>u.cost==null);
+  const resto = total!=null ? Math.max(0, total - explicit.reduce((a,u)=>a+u.cost,0)) : null;
+  if(resto!=null && libres.length){
+    const rep = repartir(resto, libres.map(u=>u.market||0));
+    libres.forEach((u,i)=>{ u.cost = rep[i]; });
+  }
+  let n = 0;
+  for(const u of units){
+    const c = u.c;
+    const card = {id:uid(), apiId:c.id||null, name:c.name, setName:c.set?c.set.name:"", number:c.number||"",
+      image:safeImg(c.images&&c.images.small)||"", rarity:c.rarity||"", lang:c._etiq||u.d.lang||"Español", edition:"Estándar", cond:"Near Mint (NM)",
+      notes:"", buyPrice:u.cost!=null?u.cost:0, buyDate:today(), marketAtBuy:u.market, marketNow:u.market, marketUpdated:today(), status:"stock"};
+    state.cards.push(card); n++;
+    if(l && alLote) l.items.push({cardId:card.id, price:null});
+  }
+  detected = detected.filter(x=>!(x.sel && x.card)); detCost = "";
+  save(); lotBusy = false;
+  lotMsg = {t:n+" carta(s) añadidas al inventario"+(l&&alLote?" y al lote «"+l.name+"»":"")+(units.some(u=>!u.cost)?". Las que no tienen coste quedan a 0 €: corrígelo con Editar en el inventario.":".")};
+  render();
+}
+
+function panelAnadir(l){
   const abrir = (capture) => { const i = h("input",{type:"file",accept:"image/*",multiple:!capture,onchange:()=>procesarFotos([...i.files])}); if(capture) i.setAttribute("capture","environment"); i.click(); };
   const ta = h("textarea",{rows:4,placeholder:"SSP ES 204/191\n2x SV3 125/197\nPikachu 25",onchange:e=>{listaTexto=e.target.value;}});
   ta.value = listaTexto;
-  out.push(h("div",{class:"panel"},
-    h("h3",{style:"margin-top:0"},"1. Añadir cartas"),
+  return h("div",{class:"panel"},
+    h("h3",{style:"margin-top:0"},l?"Añadir cartas al lote":"Añadir cartas al inventario"),
     h("div",{class:"row"},
-      h("button",{class:"btn",disabled:lotBusy,onclick:()=>abrir(true)},"Hacer foto"),
+      l?h("button",{class:"btn",onclick:()=>dlgElegirInventario(l)},"Desde el inventario"):null,
+      h("button",{class:l?"btn sec":"btn",disabled:lotBusy,onclick:()=>abrir(true)},"Hacer foto"),
       h("button",{class:"btn sec",disabled:lotBusy,onclick:()=>abrir(false)},"Elegir fotos")),
-    h("p",{class:"mut"},state.claudeKey ? "Para mejores resultados: unas 6 a 9 cartas por foto, bien iluminadas y con el código inferior legible. Claude lee la foto y la app busca cada carta." : "La lectura de fotos necesita tu clave de Claude (Resumen, apartado Datos). Sin clave puedes usar la lista por texto."),
+    h("p",{class:"mut"},state.claudeKey ? "Sube varias fotos a la vez: unas 6 a 9 cartas por foto, bien iluminadas y con el código inferior legible. Claude lee cada foto y la app busca cada carta. Las cartas leídas se registran en el inventario." : "La lectura de fotos necesita tu clave de Claude (Resumen, apartado Datos). Sin clave puedes usar la lista por texto."),
     h("label",null,"Lista por texto (una carta por línea, con cantidad opcional: 2x SSP 204/191)",ta),
-    h("button",{class:"btn sec",disabled:lotBusy,onclick:()=>{ listaTexto = ta.value; procesarLista(listaTexto); }},"Resolver lista")));
+    h("button",{class:"btn sec",disabled:lotBusy,onclick:()=>{ listaTexto = ta.value; procesarLista(listaTexto); }},"Resolver lista"));
+}
 
-  if(detected.length){
-    const rows = detected.map(d=>{
-      const c = d.card, m = c ? marketOf(c) : null;
-      const est = d.status==="ok" ? "Correcta" : d.status==="rev" ? "Revisar" : d.status==="busy" ? "Buscando…" : d.status==="pend" ? "En cola" : "No encontrada";
-      const inp = h("input",{value:d.text,onchange:e=>{d.text=e.target.value; d.card=null; d.status="pend"; resolverTodas();}});
-      const opts = d.options && d.options.length>1 ? h("select",{onchange:e=>{d.card=d.options[+e.target.value]; d.status="ok"; render();}},
-        d.options.map((o,i)=>h("option",{value:i,selected:o===d.card},o.name+" · "+o.set.name+" "+o.number))) : null;
-      return h("tr",null,
-        h("td",null,h("input",{type:"checkbox",checked:d.sel,disabled:!c,onchange:e=>{d.sel=e.target.checked;}})),
-        h("td",null,c&&safeImg(c.images&&c.images.small)?h("img",{src:c.images.small,alt:""}):null,
-          c?h("b",null,c.name):h("span",{class:"mut"},"Sin carta"),
-          c?h("div",{class:"mut"},c.set.name+" · "+numCT(c)):null, opts),
-        h("td",null,inp,h("div",{class:d.status==="ok"?"mut pos":d.status==="err"?"mut neg":"mut"},est+(d.error?": "+d.error:""))),
-        h("td",{style:"width:70px"},h("input",{type:"number",min:1,value:d.qty,onchange:e=>{d.qty=Math.max(1,parseInt(e.target.value,10)||1);}})),
-        h("td",{class:"n"},fmt(m&&m.eur)));
+function panelDetectadas(l){
+  const items = detected.map(d=>{
+    const c = d.card, m = c ? marketOf(c) : null;
+    const est = d.status==="ok" ? "Correcta" : d.status==="rev" ? "Revisar" : d.status==="busy" ? "Buscando…" : d.status==="pend" ? "En cola" : "No encontrada";
+    const inp = h("input",{value:d.text,onchange:e=>{d.text=e.target.value; d.card=null; d.status="pend"; resolverTodas();}});
+    const opts = d.options && d.options.length>1 ? h("select",{onchange:e=>{d.card=d.options[+e.target.value]; d.status="ok"; render();}},
+      d.options.map((o,i)=>h("option",{value:i,selected:o===d.card},o.name+" · "+o.set.name+" "+o.number))) : null;
+    return h("div",{class:"icard"},
+      h("div",{class:"top"},
+        h("input",{type:"checkbox",checked:d.sel,disabled:!c,onchange:e=>{d.sel=e.target.checked;}}),
+        c?imgCarta(c):null,
+        h("div",null,c?h("b",null,c.name):h("span",{class:"mut"},"Sin carta"),
+          c?h("div",{class:"mut"},c.set.name+" · "+numCT(c)):null,
+          h("div",{class:d.status==="ok"?"mut pos":d.status==="err"?"mut neg":"mut"},est+(d.error?": "+d.error:"")))),
+      opts,
+      h("label",null,"Código (editable)",inp),
+      h("div",{class:"datos"},
+        h("label",null,"Cantidad",h("input",{type:"number",min:1,value:d.qty,onchange:e=>{d.qty=Math.max(1,parseInt(e.target.value,10)||1);}})),
+        h("label",null,"Coste ud. (opc.)",h("input",{type:"text",inputmode:"decimal",value:d.cost||"",placeholder:"0,00",onchange:e=>{d.cost=e.target.value;}})),
+        h("div",null,h("div",{class:"mut"},"Mercado"),h("b",null,fmt(m&&m.eur)))));
+  });
+  return h("div",{class:"panel"},
+    h("h3",{style:"margin-top:0"},"Revisar lo detectado"),
+    h("div",{class:"lgrid"},items),
+    h("label",{style:"margin-top:10px"},"Coste total de estas cartas, opcional (EUR). Se reparte entre las que no tienen coste propio, según su valor de mercado",
+      h("input",{type:"text",inputmode:"decimal",value:detCost,onchange:e=>{detCost=e.target.value;}})),
+    h("div",{class:"row",style:"margin-top:10px"},
+      l?h("button",{class:"btn",disabled:lotBusy,onclick:()=>agregarDetectadas(l,true)},"Añadir al inventario y al lote"):null,
+      h("button",{class:l?"btn sec":"btn",disabled:lotBusy,onclick:()=>agregarDetectadas(l,false)},"Añadir solo al inventario"),
+      h("button",{class:"btn sec neg",onclick:()=>{detected=[];render();}},"Vaciar")));
+}
+
+/* Diálogos de lotes */
+function dlgElegirInventario(l){
+  const libres = state.cards.filter(libre);
+  const elegidas = new Set();
+  let filtro = "";
+  const lista = h("div",{class:"lgrid"});
+  const pintar = () => {
+    const f = norm(filtro);
+    lista.replaceChildren(...libres.filter(c=>!f || norm(c.name+" "+c.setName+" "+c.number+" "+c.lang).includes(f)).map(c=>
+      h("label",{class:"icard",style:"flex-direction:row;align-items:center;gap:10px;margin:0"},
+        h("input",{type:"checkbox",checked:elegidas.has(c.id),onchange:e=>{ if(e.target.checked) elegidas.add(c.id); else elegidas.delete(c.id); cuenta.textContent = elegidas.size+" seleccionadas"; }}),
+        h("div",null,h("b",null,c.name),h("div",{class:"mut"},c.setName+" · "+c.number+" · "+c.lang),h("div",{class:"mut"},"Compra "+fmt(c.buyPrice)+" · Mercado "+fmt(c.marketNow))))));
+    if(!lista.children.length) lista.append(h("div",{class:"mut"},libres.length?"Ninguna carta coincide.":"No hay cartas libres en el inventario."));
+  };
+  const cuenta = h("span",{class:"mut"},"0 seleccionadas");
+  const fi = h("input",{type:"search",placeholder:"Filtrar por nombre, colección o número",oninput:e=>{filtro=e.target.value;pintar();}});
+  pintar();
+  openDlg([h("h3",null,"Añadir desde el inventario a «"+l.name+"»"), fi, h("div",{style:"max-height:50vh;overflow:auto;margin:10px 0"},lista), cuenta,
+    h("div",{class:"row"},
+      h("button",{class:"btn",onclick:()=>{ for(const id of elegidas) l.items.push({cardId:id,price:null}); save(); closeDlg(); lotMsg={t:elegidas.size+" carta(s) añadidas al lote."}; render(); }},"Añadir seleccionadas"),
+      h("button",{class:"btn sec",onclick:closeDlg},"Cancelar"))]);
+}
+
+function dlgAgregarALote(c){
+  const abiertos = state.lots.filter(abierto);
+  const s = h("select",null,[...abiertos.map(l=>h("option",{value:l.id},l.name+" ("+ESTADO_LOTE[l.status]+")")), h("option",{value:"nuevo"},"Nuevo lote")]);
+  openDlg([h("h3",null,"Añadir «"+c.name+"» a un lote"), h("label",null,"Lote",s),
+    h("div",{class:"row"},
+      h("button",{class:"btn",onclick:()=>{
+        const l = s.value==="nuevo" ? nuevoLote() : state.lots.find(x=>x.id===s.value);
+        l.items.push({cardId:c.id,price:null}); save(); closeDlg(); notice={t:"Añadida al lote «"+l.name+"»."}; render(); }},"Añadir"),
+      h("button",{class:"btn sec",onclick:closeDlg},"Cancelar"))]);
+}
+
+function dlgVenderLote(l){
+  const calc = loteCalc(l);
+  const f = {};
+  const prev = h("div",{class:"msg"});
+  const reparto = () => {
+    const T = num(f.total.value)||0, F = num(f.fees.value)||0;
+    const pesos = calc.rows.map(r=>r.pu!=null ? r.pu : (r.c.buyPrice||0));
+    return {sp:repartir(T,pesos), fe:repartir(F,pesos), T, F};
+  };
+  const upd = () => {
+    const r = reparto(); const net = r.T - r.F;
+    const mk = calc.rows.reduce((a,x)=>a+(x.c.marketNow||0),0);
+    prev.replaceChildren(
+      h("div",null,"Neto tras comisiones: "+fmt(net)),
+      h("div",{class:cls(net-calc.coste)},"Ganancia sobre tu compra: "+fmt(net-calc.coste)+(calc.coste>0?" ("+pct((net-calc.coste)/calc.coste)+")":"")),
+      h("div",{class:cls(net-mk)},"Diferencia con el mercado: "+fmt(net-mk)+(mk>0?" ("+pct((net-mk)/mk)+")":"")),
+      h("div",{class:"mut"},"Cada carta se registra con una parte del precio proporcional a su precio previsto en el lote."));
+  };
+  const inp = (k,label,el) => { f[k]=el; el.addEventListener("input",upd); return h("label",null,label,el); };
+  const form = h("form",{onsubmit:ev=>{
+    ev.preventDefault();
+    const T = num(f.total.value); if(T==null||T<0){ f.total.focus(); return; }
+    const r = reparto();
+    calc.rows.forEach((x,i)=>{
+      Object.assign(x.c,{status:"sold", sellPrice:r.sp[i], fees:r.fe[i], sellDate:f.date.value||today(), marketAtSale:x.c.marketNow, lotName:l.name});
     });
+    l.status = "vendido"; l.soldDate = f.date.value||today(); l.realTotal = T; l.fees = r.F;
+    save(); closeDlg(); notice={t:"Lote «"+l.name+"» registrado como vendido. Sus cartas están en Vendidas."}; render();
+  }},
+    h("h3",null,"Vender lote: "+l.name),
+    h("div",{class:"mut"},calc.n+" cartas · venta prevista "+fmt(calc.venta)),h("br"),
+    inp("total","Precio total cobrado (EUR)",h("input",{type:"text",inputmode:"decimal",required:true,value:dineroIn(Math.round(calc.venta*100)/100)})),
+    inp("fees","Comisiones y envío totales (EUR)",h("input",{type:"text",inputmode:"decimal",value:"0"})),
+    h("label",null,"Fecha de venta",f.date=h("input",{type:"date",value:today()})),
+    prev,
+    h("div",{class:"row"},h("button",{class:"btn",type:"submit"},"Registrar venta del lote"),h("button",{class:"btn sec",type:"button",onclick:closeDlg},"Cancelar")));
+  openDlg([form]); upd();
+}
+
+function dlgEliminarLote(l){
+  openDlg([h("h3",null,"Eliminar lote"),h("p",null,"Se eliminará «"+l.name+"» de la lista. Sus cartas siguen en el inventario o en Vendidas. No se puede deshacer."),
+    h("div",{class:"row"},
+      h("button",{class:"btn neg sec",onclick:()=>{state.lots=state.lots.filter(x=>x!==l); loteAbierto=null; save(); closeDlg(); render();}},"Eliminar"),
+      h("button",{class:"btn sec",onclick:closeDlg},"Cancelar"))]);
+}
+
+function cambiarEstado(l, st){
+  if(st==="borrador" && l.status==="descartado"){
+    l.items = l.items.filter(i=>{ const c = cartaDe(i.cardId); return c && c.status==="stock" && !state.lots.some(o=>o!==l && abierto(o) && o.items.some(j=>j.cardId===c.id)); });
+  }
+  l.status = st; save(); render();
+}
+
+/* Vistas de lotes */
+function vLote(){
+  const out = [];
+  if(lotMsg) out.push(h("div",{class:"msg"+(lotMsg.err?" err":"")},lotMsg.t));
+  const l = loteActual();
+  if(l) return out.concat(vLoteDetalle(l));
+  loteAbierto = null;
+  const orden = [...state.lots].sort((a,b)=>(abierto(b)-abierto(a)) || String(b.created).localeCompare(String(a.created)));
+  const tarjetas = orden.map(x=>{
+    const c = loteCalc(x), v = x.status==="vendido" ? loteVendidoCalc(x) : null;
+    return h("div",{class:"icard"},
+      h("div",{class:"top"},h("div",null,h("b",null,x.name)," ",h("span",{class:"chip "+x.status},ESTADO_LOTE[x.status]),
+        h("div",{class:"mut"},(v?v.n:c.n)+" cartas · creado "+x.created+(x.soldDate?" · vendido "+x.soldDate:"")))),
+      h("div",{class:"datos"},
+        v ? [h("div",null,h("div",{class:"mut"},"Cobrado"),h("b",null,fmt(v.venta))), h("div",null,h("div",{class:"mut"},"Coste"),h("b",null,fmt(v.coste))), h("div",{class:cls(v.gC)},h("div",{class:"mut"},"Ganancia"),h("b",null,fmt(v.gC)))]
+          : [h("div",null,h("div",{class:"mut"},"Venta prevista"),h("b",null,fmt(c.venta))), h("div",null,h("div",{class:"mut"},"Coste"),h("b",null,fmt(c.coste))), h("div",{class:cls(c.gan)},h("div",{class:"mut"},"Ganancia"),h("b",null,fmt(c.gan)))]),
+      h("div",{class:"acc"},h("button",{class:"btn",onclick:()=>{loteAbierto=x.id;lotMsg=null;render();}},"Abrir")));
+  });
+  out.push(h("div",{class:"panel"},
+    h("div",{class:"row"},h("button",{class:"btn",onclick:()=>{const n=nuevoLote(); loteAbierto=n.id; save(); lotMsg=null; render();}},"Nuevo lote")),
+    state.lots.length ? h("div",{class:"lgrid",style:"margin-top:12px"},tarjetas) : h("p",{class:"mut"},"Aún no hay lotes. Crea uno y añade cartas desde el inventario, fotos o una lista. Una carta solo puede estar en un lote a la vez.")));
+  out.push(panelAnadir(null));
+  if(detected.length) out.push(panelDetectadas(null));
+  return out;
+}
+
+function vLoteDetalle(l){
+  const out = [];
+  const edit = abierto(l);
+  out.push(h("div",{class:"row"},h("button",{class:"btn sec",onclick:()=>{loteAbierto=null;lotMsg=null;render();}},"← Lotes")));
+  out.push(h("div",{class:"panel"},
+    h("div",{class:"row"},
+      h("label",{style:"margin:0;flex:2 1 200px"},"Nombre del lote",h("input",{value:l.name,disabled:!edit,onchange:e=>{l.name=e.target.value.trim()||l.name;save();render();}})),
+      h("span",{class:"chip "+l.status},ESTADO_LOTE[l.status]))));
+  if(edit){ out.push(panelAnadir(l)); if(detected.length) out.push(panelDetectadas(l)); }
+
+  if(l.status==="vendido"){
+    const v = loteVendidoCalc(l);
     out.push(h("div",{class:"panel"},
-      h("h3",{style:"margin-top:0"},"2. Revisar lo detectado"),
-      h("div",{class:"tw"},h("table",null,
-        h("thead",null,h("tr",null,["","Carta","Código (editable)","Cant.","Mercado"].map((t,i)=>h("th",{class:i===4?"n":""},t)))),
-        h("tbody",null,rows))),
-      h("div",{class:"row",style:"margin-top:10px"},
-        h("button",{class:"btn",disabled:lotBusy,onclick:agregarALote},"Añadir seleccionadas al lote"),
-        h("button",{class:"btn sec neg",onclick:()=>{detected=[];render();}},"Vaciar"))));
+      h("h3",{style:"margin-top:0"},"Venta del lote"),
+      h("div",{class:"kpis"},
+        h("div",{class:"kpi"},h("span",{class:"mut"},"Cobrado"),h("b",null,fmt(v.venta)),h("span",{class:"mut"},"Comisiones: "+fmt(v.fees))),
+        h("div",{class:"kpi"},h("span",{class:"mut"},"Coste"),h("b",null,fmt(v.coste))),
+        h("div",{class:"kpi"},h("span",{class:"mut"},"Ganancia sobre compra"),h("b",{class:cls(v.gC)},fmt(v.gC)),h("span",{class:"mut"},v.coste>0?pct(v.gC/v.coste):"")),
+        h("div",{class:"kpi"},h("span",{class:"mut"},"Diferencia con el mercado"),h("b",{class:cls(v.gM)},fmt(v.gM)),v.sinMercado?h("span",{class:"mut"},v.sinMercado+" sin valor de mercado"):null)),
+      h("p",{class:"mut"},"Vendido el "+l.soldDate+". El detalle por carta está en Vendidas.")));
+    out.push(h("div",{class:"lgrid"},v.cs.map(c=>{ const r = ventaCalc(c); return h("div",{class:"icard"},
+      h("div",{class:"top"},imgCarta({images:{small:c.image},name:c.name}),h("div",null,h("b",null,c.name),h("div",{class:"mut"},c.setName+" · "+c.number))),
+      h("div",{class:"datos"},h("div",null,h("div",{class:"mut"},"Compra"),h("b",null,fmt(c.buyPrice))),h("div",null,h("div",{class:"mut"},"Venta"),h("b",null,fmt(c.sellPrice))),h("div",{class:cls(r.vsCompra)},h("div",{class:"mut"},"Ganancia"),h("b",null,fmt(r.vsCompra)))));})));
+    return out;
   }
 
-  const L = state.lot, c = loteCalc();
-  const cel = (val, ph, on) => h("input",{type:"text",inputmode:"decimal",style:"width:78px",value:dineroIn(val),placeholder:ph,onchange:on});
-  const itemRows = c.rows.map(r=>{ const x = r.x; return h("tr",null,
-    h("td",null,x.image?h("img",{src:x.image,alt:""}):null,h("b",null,x.name),h("div",{class:"mut"},x.setName+" · "+x.number+" · "+x.lang)),
-    h("td",{style:"width:64px"},h("input",{type:"number",min:1,value:x.qty,onchange:e=>{x.qty=Math.max(1,parseInt(e.target.value,10)||1);save();render();}})),
-    h("td",{class:"n"},cel(x.market,"0,00",e=>{x.market=num(e.target.value);save();render();})),
-    h("td",{class:"n"},cel(x.price,r.pu!=null?dineroIn(r.pu):"0,00",e=>{x.price=num(e.target.value);save();render();})),
-    h("td",{class:"n"},cel(x.cost,r.cu!=null?dineroIn(Math.round(r.cu*100)/100):"0,00",e=>{x.cost=num(e.target.value);save();render();}),r.estimado?h("div",{class:"mut"},"estimado"):null),
-    h("td",{class:"n "+cls(r.marg)},fmt(r.marg),h("div",null,r.marg!=null&&r.cu>0?pct(r.marg/r.cu):"")),
-    h("td",{class:"n"},fmt(r.sub)),
-    h("td",{class:"n"},h("button",{class:"btn sec neg",onclick:()=>{L.items=L.items.filter(y=>y!==x);save();render();}},"×")));});
-  const anuncio = h("textarea",{rows:12,readonly:true}); anuncio.value = L.items.length ? textoAnuncio() : "";
-  out.push(h("div",{class:"panel"},
-    h("h3",{style:"margin-top:0"},"3. Lote para vender"),
-    L.items.length ? [
-      h("div",{class:"tw"},h("table",null,
-        h("thead",null,h("tr",null,["Carta","Cant.","Mercado ud.","Precio venta ud.","Coste ud.","Margen ud.","Subtotal venta",""].map((t,i)=>h("th",{class:i>=2?"n":""},t)))),
-        h("tbody",null,itemRows))),
-      h("p",{class:"mut"},"El precio de venta parte del mercado menos el descuento; escribe un valor para fijarlo en una carta. El coste unitario es opcional: si indicas el coste total del lote, se reparte entre las cartas sin coste según su valor de mercado y aparece como estimado."),
-      h("div",{class:"row",style:"margin-top:12px"},
-        h("label",null,"Descuento sobre el mercado (%)",h("input",{type:"text",inputmode:"decimal",value:dineroIn(L.discount),onchange:e=>{L.discount=num(e.target.value)||0;save();render();}})),
-        h("label",null,"Coste total del lote, opcional (EUR)",h("input",{type:"text",inputmode:"decimal",value:L.cost||"",onchange:e=>{L.cost=e.target.value;save();render();}})),
-        h("button",{class:"btn sec",onclick:()=>{L.items.forEach(x=>{x.price=null;});save();render();}},"Restablecer precios")),
+  const c = loteCalc(l);
+  if(!c.rows.length){ out.push(h("div",{class:"panel mut"},"El lote está vacío. Añade cartas desde el inventario, fotos o una lista.")); }
+  else {
+    out.push(h("div",{class:"lgrid"},c.rows.map(r=>h("div",{class:"icard"},
+      h("div",{class:"top"},imgCarta({images:{small:r.c.image},name:r.c.name}),
+        h("div",null,h("b",null,r.c.name),h("div",{class:"mut"},r.c.setName+" · "+r.c.number),h("div",{class:"mut"},r.c.lang+" · "+r.c.cond))),
+      h("div",{class:"datos"},
+        h("div",null,h("div",{class:"mut"},"Mercado"),h("b",null,fmt(r.c.marketNow)),h("div",{class:"mut"},r.c.marketUpdated||"")),
+        h("label",{style:"margin:0"},"Precio venta",h("input",{type:"text",inputmode:"decimal",disabled:!edit,value:dineroIn(r.it.price),placeholder:r.pu!=null?dineroIn(r.pu):"0,00",onchange:e=>{r.it.price=num(e.target.value);save();render();}})),
+        h("div",null,h("div",{class:"mut"},"Coste"),h("b",null,fmt(r.c.buyPrice)))),
+      h("div",{class:cls(r.marg)},"Margen: "+fmt(r.marg)+(r.marg!=null&&r.c.buyPrice>0?" ("+pct(r.marg/r.c.buyPrice)+")":"")),
+      edit?h("div",{class:"acc"},h("button",{class:"btn sec neg",onclick:()=>{l.items=l.items.filter(i=>i!==r.it);save();render();}},"Quitar del lote")):null))));
+    out.push(h("div",{class:"panel"},
+      h("div",{class:"row"},
+        h("label",null,"Descuento sobre el mercado (%)",h("input",{type:"text",inputmode:"decimal",disabled:!edit,value:dineroIn(l.discount),onchange:e=>{l.discount=num(e.target.value)||0;save();render();}})),
+        edit?h("button",{class:"btn sec",onclick:()=>{l.items.forEach(i=>{i.price=null;});save();render();}},"Restablecer precios"):null),
       h("div",{class:"kpis"},
-        h("div",{class:"kpi"},h("span",{class:"mut"},"Cartas"),h("b",null,c.n+" ("+c.unicas+" dif.)")),
+        h("div",{class:"kpi"},h("span",{class:"mut"},"Cartas"),h("b",null,String(c.n))),
         h("div",{class:"kpi"},h("span",{class:"mut"},"Valor de mercado"),h("b",null,fmt(c.val))),
         h("div",{class:"kpi"},h("span",{class:"mut"},"Total del lote (venta)"),h("b",null,fmt(c.venta)),h("span",{class:"mut"},c.val>0?pct(c.venta/c.val-1)+" frente al mercado":"")),
-        c.coste!=null ? h("div",{class:"kpi"},h("span",{class:"mut"},"Coste total"),h("b",null,fmt(c.coste))) : null,
-        c.gan!=null ? h("div",{class:"kpi"},h("span",{class:"mut"},"Ganancia del lote"),h("b",{class:cls(c.gan)},fmt(c.gan)),h("span",{class:"mut"},c.coste>0?pct(c.gan/c.coste)+" sobre el coste":"")) : null),
-      c.sinPrecio ? h("p",{class:"mut"},c.sinPrecio+" carta(s) sin precio: escribe su valor de mercado o su precio de venta para que cuenten en el total.") : null,
-      h("label",{style:"margin-top:12px"},"Texto del anuncio",anuncio),
-      h("div",{class:"row"},
-        h("button",{class:"btn",onclick:async()=>{ anuncio.value = textoAnuncio(); try{ await navigator.clipboard.writeText(anuncio.value); lotMsg={t:"Texto copiado."}; }catch(e){ anuncio.select(); lotMsg={t:"Selecciona el texto y cópialo manualmente."}; } render(); }},"Copiar anuncio"),
-        h("button",{class:"btn sec neg",onclick:()=>{state.lot.items=[];save();render();}},"Vaciar lote"))
-    ] : h("p",{class:"mut"},"El lote está vacío. Añade cartas desde una foto, la lista por texto o el inventario (botón Lote).")));
+        h("div",{class:"kpi"},h("span",{class:"mut"},"Coste total"),h("b",null,fmt(c.coste))),
+        h("div",{class:"kpi"},h("span",{class:"mut"},"Ganancia del lote"),h("b",{class:cls(c.gan)},fmt(c.gan)),h("span",{class:"mut"},c.coste>0?pct(c.gan/c.coste)+" sobre el coste":""))),
+      c.sinPrecio?h("p",{class:"mut"},c.sinPrecio+" carta(s) sin precio: escribe su precio de venta o actualiza su valor de mercado para que cuenten en el total."):null,
+      h("p",{class:"mut"},"El coste de cada carta es su precio de compra del inventario (se corrige con Editar). El precio de venta parte del mercado menos el descuento; escribe un valor para fijarlo en una carta.")));
+    const anuncio = h("textarea",{rows:10,readonly:true}); anuncio.value = textoAnuncio(l);
+    out.push(h("div",{class:"panel"},
+      h("label",null,"Texto del anuncio",anuncio),
+      h("div",{class:"row"},h("button",{class:"btn",onclick:async()=>{ try{ await navigator.clipboard.writeText(anuncio.value); lotMsg={t:"Texto copiado."}; }catch(e){ anuncio.select(); lotMsg={t:"Selecciona el texto y cópialo manualmente."}; } render(); }},"Copiar anuncio"))));
+  }
+  const acc = [];
+  if(l.status==="borrador") acc.push(h("button",{class:"btn",onclick:()=>cambiarEstado(l,"venta")},"Poner en venta"));
+  if(l.status==="venta") acc.push(h("button",{class:"btn sec",onclick:()=>cambiarEstado(l,"borrador")},"Volver a borrador"));
+  if(edit && c.rows.length) acc.push(h("button",{class:"btn",onclick:()=>dlgVenderLote(l)},"Marcar como vendido"));
+  if(edit) acc.push(h("button",{class:"btn sec neg",onclick:()=>cambiarEstado(l,"descartado")},"Descartar lote"));
+  if(l.status==="descartado") acc.push(h("button",{class:"btn",onclick:()=>cambiarEstado(l,"borrador")},"Reabrir como borrador"));
+  if(l.status==="descartado" || (l.status==="borrador" && !l.items.length)) acc.push(h("button",{class:"btn sec neg",onclick:()=>dlgEliminarLote(l)},"Eliminar lote"));
+  out.push(h("div",{class:"row"},acc));
+  if(l.status==="descartado") out.push(h("p",{class:"mut"},"Lote descartado: sus cartas están libres en el inventario."));
   return out;
 }
 
@@ -1015,7 +1235,7 @@ function descarga(nombre, texto, tipo){
   const a = h("a",{href:URL.createObjectURL(new Blob([texto],{type:tipo})),download:nombre});
   document.body.append(a); a.click(); a.remove();
 }
-function exportJSON(){ descarga("copia-cartas-pokemon-"+today()+".json", JSON.stringify({cards:state.cards,lot:state.lot},null,1), "application/json"); }
+function exportJSON(){ descarga("copia-cartas-pokemon-"+today()+".json", JSON.stringify({cards:state.cards,lots:state.lots},null,1), "application/json"); }
 function exportCSV(){
   const cols = ["estado","nombre","set","numero","idioma","emision","condicion","fecha_compra","precio_compra","mercado_al_comprar","mercado_actual","fecha_venta","precio_venta","comisiones","mercado_al_vender","ganancia_vs_compra","ganancia_vs_mercado"];
   const q = v => '"'+String(v==null?"":v).replace(/"/g,'""')+'"';
@@ -1031,14 +1251,14 @@ async function importJSON(file, texto){
   try{
     const s = JSON.parse(texto!=null ? texto : await file.text());
     if(!s || !Array.isArray(s.cards)) throw new Error("formato no válido");
-    state = {...state, cards:s.cards, lot:s.lot||state.lot}; save();
+    const nuevo = {...state, cards:s.cards, lots:Array.isArray(s.lots)?s.lots:[], lot:s.lot}; migrar(nuevo); state = nuevo; loteAbierto = null; save();
     notice = {t:"Copia importada: "+state.cards.length+" registros."};
   }catch(e){ notice = {err:true, t:"No se pudo importar: "+e.message}; }
   render();
 }
 
 /* ---------- Render ---------- */
-const TABS = [["buscar","Buscar"],["inventario","Inventario"],["lote","Lote"],["vendidas","Vendidas"],["resumen","Resumen"]];
+const TABS = [["buscar","Buscar"],["inventario","Inventario"],["lote","Lotes"],["vendidas","Vendidas"],["resumen","Resumen"]];
 const ICONS = {
   buscar:'<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
   inventario:'<svg viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>',
@@ -1046,7 +1266,7 @@ const ICONS = {
   vendidas:'<svg viewBox="0 0 24 24"><path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.5" cy="7.5" r="1.2"/></svg>',
   resumen:'<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>'
 };
-const APP_VERSION = "11";
+const APP_VERSION = "12";
 function render(){
   document.getElementById("nav").replaceChildren(...TABS.map(([k,t])=>{
     const b = h("button",{class:tab===k?"on":"",onclick:()=>{tab=k;notice=null;render();}});
